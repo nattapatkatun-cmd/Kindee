@@ -951,3 +951,96 @@ test('a corrupt gd_sleep value does not stop the app from starting', async () =>
   await noErrors(page, 'corrupt gd_sleep');
   await page.close();
 });
+
+test('a weight check-in synced from another device clears the cached analysis; an unchanged sync keeps AI results', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async (src) => {
+    eval(src);
+    const CACHES = ['gd_daily_summary', 'gd_weekly_summary', 'gd_wt_analysis', 'gd_wt_analysis_data', 'gd_wt_ai_result'];
+    // A sentinel, not mere presence: the app may legitimately rebuild a cache after clearing it.
+    const fill = () => CACHES.forEach((k) => localStorage.setItem(k, JSON.stringify({ date: localDateStr(), html: '__stale__' })));
+    const left = () => CACHES.filter((k) => (localStorage.getItem(k) || '').indexOf('__stale__') >= 0);
+    const settle = () => new Promise((res) => setTimeout(res, 400));
+    const local = JSON.parse(localStorage.getItem('gd_weight'));
+    // Firestore hands fields back in its own order — the same data must still compare equal.
+    const reordered = (list) => list.map((e) => Object.fromEntries(Object.entries(e).reverse()));
+    const settings = { goals: S.goals, fitnessTarget: JSON.parse(localStorage.getItem('gd_ft_target') || 'null') };
+    const lists = { loadMeals: S.meals, loadFavorites: S.favorites,
+      loadBodyComps: JSON.parse(localStorage.getItem('gd_body_comp_logs') || '[]') };
+
+    // Unchanged data: count clears directly (the weekly report rebuilds its own cache anyway).
+    let clears = 0;
+    const realClear = window.clearGoalDependentCaches;
+    window.clearGoalDependentCaches = function () { clears++; return realClear(); };
+    window.FB = makeFakeFB(Object.assign({}, lists, { loadWeights: reordered(local) }), settings); window.FB_OK = true;
+    loadRemoteData(); await settle();
+    const unchanged = clears;
+    window.clearGoalDependentCaches = realClear;
+
+    fill();
+    const newer = local.concat([{ id: 5555, date: localDateStr(), time: '21:00', weight: 70.1 }]);
+    window.FB = makeFakeFB(Object.assign({}, lists, { loadWeights: newer }), settings);
+    loadRemoteData(); await settle();
+    const viaLoad = left();
+
+    fill();
+    window.FB = makeFakeFB({ loadWeights: newer.concat([{ id: 5556, date: localDateStr(), time: '22:00', weight: 70 }]) }, {});
+    initWeightTab(); await settle();
+    return { unchanged, viaLoad, viaWeightTab: left() };
+  }, fakeFBSource);
+  assert.strictEqual(r.unchanged, 0, 'identical remote data must not throw away cached AI results');
+  assert.deepStrictEqual(r.viaLoad, [], 'loadRemoteData with a new check-in clears every goal-dependent cache');
+  assert.deepStrictEqual(r.viaWeightTab, [], 'the weight tab refresh clears them too');
+  await page.close();
+});
+
+test('a deleted custom exercise stays deleted after the log rebuild and a sync from another device', async () => {
+  const seed = buildSeed();
+  const ex = { id: 'custom-zercher-squat', name: 'Zercher Squat', muscle: 'Custom', group: 'custom', equipment: '—',
+    tier: 'compound', emoji: '🏷️', ytQuery: 'zercher+squat+form', custom: true };
+  seed.gd_custom_ex = [ex];
+  seed.gd_strength_log = [{ id: 1, date: seed.gd_weight[0].date, exerciseId: ex.id, exerciseName: ex.name, weight: 60, reps: 5 }];
+  const page = await openApp(browser, seed);
+  const r = await page.evaluate(async (src) => {
+    eval(src);
+    const shown = () => { renderExList(); return document.getElementById('ex-list').innerHTML.indexOf('Zercher Squat') >= 0; };
+    const before = shown();
+    window.confirm = () => true;
+    deleteCustomExercise('custom-zercher-squat');
+    const afterDelete = shown();
+    rebuildCustomExercisesFromLog();
+    const afterRebuild = shown();
+    // Another device that still has it pushes its copy of the list.
+    const exDef = JSON.parse(localStorage.getItem('gd_custom_ex'))[0] || { id: 'custom-zercher-squat', name: 'Zercher Squat', muscle: 'Custom', group: 'custom', equipment: '—', custom: true };
+    window.FB = makeFakeFB({ loadMeals: S.meals }, { goals: S.goals, customExercises: [exDef] }); window.FB_OK = true;
+    loadRemoteData(); await new Promise((res) => setTimeout(res, 400));
+    const afterSync = shown();
+    const historyName = getExById('custom-zercher-squat') && getExById('custom-zercher-squat').name;
+    ensureCustomExercise('Zercher Squat');
+    return { before, afterDelete, afterRebuild, afterSync, historyName, readded: shown() };
+  }, fakeFBSource);
+  assert.ok(r.before, 'listed before the delete');
+  assert.ok(!r.afterDelete, 'gone after the delete');
+  assert.ok(!r.afterRebuild, 'the strength-log self-heal does not bring it back');
+  assert.ok(!r.afterSync, 'a sync from a device that still has it does not bring it back');
+  assert.strictEqual(r.historyName, 'Zercher Squat', 'its history still resolves to a name');
+  assert.ok(r.readded, 'adding it again by name un-hides it');
+  await noErrors(page, 'custom exercise delete');
+  await page.close();
+});
+
+test('undoing a meal delete does not drop a meal logged while the undo toast was up', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(() => {
+    window.FB_OK = false; window.FB = null;
+    const victim = S.meals[S.meals.length - 1];
+    delMeal(victim.id);
+    S.meals.push({ id: 424242, date: localDateStr(), foodName: 'ระหว่าง undo', calories: 100, protein: 10, carbs: 10, fat: 2.2 });
+    document.getElementById('undo-link').click();
+    const stored = JSON.parse(localStorage.getItem('gd_meals'));
+    return { victim: stored.some((m) => m.id === victim.id), newer: stored.some((m) => m.id === 424242) };
+  });
+  assert.ok(r.victim, 'the deleted meal comes back');
+  assert.ok(r.newer, 'the meal logged during the toast is kept');
+  await page.close();
+});

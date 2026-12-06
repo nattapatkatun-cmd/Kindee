@@ -1565,6 +1565,17 @@ test('no code path writes meals/weights/etc. to Firestore without going through 
   assert.ok(!/window\.FB_OK\)\s*window\.FB\.\w+\(\w+\);\s*else\s*queueFBWrite/.test(src));
 });
 
+test('settings are written through the offline queue, not straight to Firestore', () => {
+  // A bare window.FB.saveSetting() is lost when offline (FB_OK is true on an offline launch).
+  // The only direct writers allowed are the per-date maps, which re-upload from their own
+  // dirty marks (pushDateMapSetting and goalsHistory) instead of relying on the queue.
+  const src = require('fs').readFileSync(require('./helpers/extract').SOURCE, 'utf8');
+  const hits = src.split('\n').map((l, i) => [i + 1, l.trim()])
+    .filter(([, l]) => /window\.FB\.saveSetting\(/.test(l))
+    .filter(([, l]) => !/saveSetting\((settingKey\b|'goalsHistory')/.test(l));
+  assert.deepStrictEqual(hits, [], 'use fbSaveSettingOrQueue(key, value)');
+});
+
 // ── Sleep log: locally recomputed / imported nights must be marked dirty ──────
 test('migrateSleepScores marks every night it recomputes dirty so the cloud copy cannot revert it', () => {
   const ctx = load(['safeJSON', 'markSyncDirty', 'rescoreSleepLog', 'migrateSleepScores'], {
