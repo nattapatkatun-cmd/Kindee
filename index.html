@@ -2892,8 +2892,12 @@ function loadRemoteData() {
     window.FB.loadSetting('summaryLog', null).catch(function(){ return null; }),
     window.FB.loadSetting('goalsHistory', null).catch(function(){ return null; }),
     window.FB.loadSetting('workoutPlan', null).catch(function(){ return null; }),
-    window.FB.loadSetting('dietBreak', null).catch(function(){ return null; })
+    window.FB.loadSetting('dietBreak', null).catch(function(){ return null; }),
+    window.FB.loadSetting('customExDeleted', null).catch(function(){ return null; })
   ]).then(function(r){
+    // Goals, weight log, Fitness Target and body comp arriving from another device change
+    // what the date-keyed analysis caches were built from, exactly like editing them here.
+    var goalDataSigBefore = goalDependentDataSignature();
     // Remote is the source of truth, but anything still waiting in the offline queue is
     // replayed on top so it neither vanishes (an offline log) nor resurrects (an offline delete).
     S.meals = applyPendingFBQueue('meal', r[0] || []).sort(function(a,b){ return a.id - b.id; });
@@ -2948,6 +2952,7 @@ function loadRemoteData() {
     } else if (localDb && (!r[24] || (localDb.updatedAt || 0) > (r[24].updatedAt || 0))) {
       fbSaveSettingOrQueue('dietBreak', localDb);
     }
+    if (goalDependentDataSignature() !== goalDataSigBefore) clearGoalDependentCaches();
     // Steps / water: per-date maps — merge with local winning per date (local
     // may hold a just-typed value), then push the merge back so days logged
     // while offline reach Firestore too.
@@ -2960,7 +2965,13 @@ function loadRemoteData() {
       (r[13] || []).concat(localEx).forEach(function(e){ if (e && e.id) byExId[e.id] = e; });
       var mergedEx = Object.keys(byExId).map(function(k){ return byExId[k]; });
       localStorage.setItem('gd_custom_ex', JSON.stringify(mergedEx));
-      if (mergedEx.length !== (r[13] || []).length) window.FB.saveSetting('customExercises', mergedEx).catch(function(){});
+      if (mergedEx.length !== (r[13] || []).length) fbSaveSettingOrQueue('customExercises', mergedEx);
+    }
+    // Hidden (deleted) custom exercises: remote wins unless a local edit is still queued.
+    if (Array.isArray(r[25]) && !hasPendingFBSetting('customExDeleted')) {
+      localStorage.setItem('gd_custom_ex_deleted', JSON.stringify(r[25]));
+    } else if (r[25] == null && getDeletedCustomExIds().length) {
+      fbSaveSettingOrQueue('customExDeleted', getDeletedCustomExIds());
     }
     // API keys: remote fills in only when this device has none (same rule as
     // webhook); a device that already has keys uploads them on first login.
@@ -2973,7 +2984,7 @@ function loadRemoteData() {
       });
       updateKeyStatusDots();
     } else if (hasLocalKeys && (!r[14] || !r[14].length)) {
-      window.FB.saveSetting('apiKeys', S.apiKeys).catch(function(){});
+      fbSaveSettingOrQueue('apiKeys', S.apiKeys);
     }
     // Strength log: merge by entry id, local wins.
     if (r[15] && r[15].length) {
@@ -3040,8 +3051,9 @@ function loadRemoteData() {
     var localCtx = safeJSON('gd_calorie_context', null);
     if (r[20] && r[20].date && (!localCtx || !localCtx.date || r[20].date > localCtx.date)) {
       localStorage.setItem('gd_calorie_context', JSON.stringify(r[20]));
-    } else if (localCtx && !r[20]) {
-      window.FB.saveSetting('calorieContext', localCtx).catch(function(){});
+    } else if (localCtx && localCtx.date && (!r[20] || !r[20].date || localCtx.date > r[20].date)) {
+      // Local snapshot is newer (e.g. computed offline) — push it, or other devices never see it.
+      fbSaveSettingOrQueue('calorieContext', localCtx);
     }
     // Workout plan: newest savedAt wins — a plan generated/swapped on another
     // device must replace whatever this device cached, same convention as
@@ -3053,7 +3065,7 @@ function loadRemoteData() {
       clearGoalDependentCaches();
       if (typeof renderTodayPlanCard === 'function') renderTodayPlanCard();
     } else if (localPlan && localPlan.savedAt && (!r[23] || !r[23].savedAt || localPlan.savedAt > r[23].savedAt)) {
-      window.FB.saveSetting('workoutPlan', localPlan).catch(function(){});
+      fbSaveSettingOrQueue('workoutPlan', localPlan);
     }
     // AI-memory snapshots: merge by date, keep the 4 newest.
     var localSum = safeJSON('gd_summary_log', []);
@@ -3062,7 +3074,7 @@ function loadRemoteData() {
       (r[21] || []).concat(localSum).forEach(function(e){ if (e && e.date) bySumDate[e.date] = e; });
       var mergedSum = Object.keys(bySumDate).sort().reverse().slice(0, 4).map(function(d){ return bySumDate[d]; });
       localStorage.setItem('gd_summary_log', JSON.stringify(mergedSum));
-      if (mergedSum.length !== (r[21] || []).length) window.FB.saveSetting('summaryLog', mergedSum).catch(function(){});
+      if (mergedSum.length !== (r[21] || []).length) fbSaveSettingOrQueue('summaryLog', mergedSum);
     }
     // Goal history (point-in-time calorie/macro targets): merge by date — remote wins
     // except dates edited here since the last upload (see mergeByDateDirty), then push
@@ -4316,7 +4328,7 @@ function generateMorningRecovery() {
       delta = recAdj.delta; carbDelta = recAdj.carbDelta; proDelta = recAdj.proDelta; reason = recAdj.reason;
       var adj = { date: today, rec: rec, delta: delta, carbDelta: carbDelta, proDelta: proDelta, reason: reason };
       localStorage.setItem('gd_recovery_adj', JSON.stringify(adj));
-      if (window.FB_OK && window.FB) window.FB.saveSetting('recoveryAdj', adj).catch(function(){});
+      fbSaveSettingOrQueue('recoveryAdj', adj);
       updateRecoveryAdjBanner(adj);
       updateDash();
     })();
@@ -4839,7 +4851,7 @@ function renderDailySummary(r) {
     log.unshift(snapshot);
     log = log.slice(0, 4);
     localStorage.setItem('gd_summary_log', JSON.stringify(log));
-    if (window.FB_OK && window.FB) window.FB.saveSetting('summaryLog', log).catch(function(){});
+    fbSaveSettingOrQueue('summaryLog', log);
   })();
 }
 
@@ -4900,7 +4912,7 @@ function applyRecoveryAdj() {
   adj.confirmed = true;
   localStorage.setItem('gd_recovery_adj', JSON.stringify(adj));
   clearGoalDependentCaches(); // today's effective goal just changed
-  if (window.FB_OK && window.FB) window.FB.saveSetting('recoveryAdj', adj).catch(function(){});
+  fbSaveSettingOrQueue('recoveryAdj', adj);
   updateRecoveryAdjBanner(adj);
   updateDash();
   showToast(adj.delta
@@ -4914,7 +4926,7 @@ function cancelRecoveryAdj() {
   adj.confirmed = false;
   localStorage.setItem('gd_recovery_adj', JSON.stringify(adj));
   clearGoalDependentCaches(); // today's effective goal just changed
-  if (window.FB_OK && window.FB) window.FB.saveSetting('recoveryAdj', adj).catch(function(){});
+  fbSaveSettingOrQueue('recoveryAdj', adj);
   updateRecoveryAdjBanner(adj);
   updateDash();
 }
@@ -5201,6 +5213,26 @@ function clearGoalDependentCaches() {
   ['gd_daily_summary','gd_weekly_summary','gd_wt_analysis','gd_wt_analysis_data','gd_wt_ai_result'].forEach(function(k){
     try { localStorage.removeItem(k); } catch(e){}
   });
+}
+// JSON with object keys sorted, so the same data read back from Firestore (whose field
+// order differs from what was written) compares equal and doesn't throw away AI results.
+function stableStringify(v) {
+  if (Array.isArray(v)) return '[' + v.map(stableStringify).join(',') + ']';
+  if (v && typeof v === 'object') {
+    return '{' + Object.keys(v).sort().filter(function(k){ return v[k] !== undefined; })
+      .map(function(k){ return JSON.stringify(k) + ':' + stableStringify(v[k]); }).join(',') + '}';
+  }
+  return v === undefined ? 'null' : JSON.stringify(v);
+}
+// What the goal-dependent caches are derived from, as stored on this device. A sync that
+// changes it must clear them, same as a local edit (see clearGoalDependentCaches).
+function goalDependentDataSignature() {
+  return stableStringify([
+    (typeof S !== 'undefined' && S.goals) || null,
+    safeJSON('gd_weight', []),
+    safeJSON('gd_ft_target', null),
+    safeJSON('gd_body_comp_logs', [])
+  ]);
 }
 // ── Diet Break auto-suggestion (Phase 2) ─────────────────────────────
 // Decide whether NOW is a sensible time to suggest a break — the user still confirms it,
@@ -6814,14 +6846,17 @@ function renderLog() {
 function clearLogSearch() { var i=document.getElementById('logSearch'); if(i){ i.value=''; } renderLog(); }
 
 function delMeal(id) {
-  var backup = S.meals.slice();
   var deleted = S.meals.find(function(m){ return m.id === id; });
   S.meals = S.meals.filter(function(m){return m.id!==id;});
   localStorage.setItem('gd_meals',JSON.stringify(S.meals));
   fbWrite('meal','del',id);
   render();
   showUndoToast('ลบมื้ออาหารแล้ว', function(){
-    S.meals = backup;
+    // Put back only the deleted meal: restoring a snapshot of the whole list would also
+    // drop any meal logged (or another meal deleted) while the undo toast was showing.
+    if (deleted && !S.meals.some(function(m){ return m.id === deleted.id; })) {
+      S.meals = S.meals.concat([deleted]).sort(function(a,b){ return a.id - b.id; });
+    }
     localStorage.setItem('gd_meals',JSON.stringify(S.meals));
     if(deleted) fbWrite('meal','save',deleted);
     render(); showToast('คืนค่าแล้ว','info');
@@ -7225,7 +7260,7 @@ function saveAnalyzerCalorieContext(d) {
     statusLabel: d.statusLabel || null,
     source: 'weight-analyzer-goal-engine'
   }));
-  if (window.FB_OK && window.FB) window.FB.saveSetting('calorieContext', safeJSON('gd_calorie_context', null)).catch(function(){});
+  fbSaveSettingOrQueue('calorieContext', safeJSON('gd_calorie_context', null));
   localStorage.removeItem('gd_daily_summary');
   localStorage.removeItem('gd_weekly_summary');
   localStorage.removeItem('gd_wt_ai_result');
@@ -7592,7 +7627,7 @@ function saveApiKeys() {
   S.apiKeys = keys;
   S.currentKeyIndex = 0;
   localStorage.setItem('gd_keys', JSON.stringify(keys));
-  if (window.FB_OK && window.FB) window.FB.saveSetting('apiKeys', keys).catch(function(){});
+  fbSaveSettingOrQueue('apiKeys', keys);
   updateKeyStatusDots();
   showToast('บันทึก ' + keys.length + ' API Key' + (keys.length > 1 ? 's (rotation เปิดอยู่ 🔄)' : '') + ' ✅', 'success');
 }
@@ -7657,7 +7692,7 @@ function testSync() {
   var url=document.getElementById('webhookUrl').value.trim();
   if(!url){showToast('กรุณาใส่ Webhook URL','error');return;}
   S.webhook=url; localStorage.setItem('gd_wh',url);
-  if(window.FB_OK && window.FB) window.FB.saveSetting('webhook', url).catch(function(){});
+  fbSaveSettingOrQueue('webhook', url);
   fetch('https://kindee.ojo0308.workers.dev/', {method:'GET',headers:{'x-target-url':url+'?test=1'}})
   .then(function(r){ if(r.ok){showToast('เชื่อมต่อสำเร็จ ✅','success');updateSyncDot();}else throw new Error(); })
   .catch(function(){ showToast('ไม่สามารถเชื่อมต่อได้','error'); });
@@ -7960,10 +7995,20 @@ var EXERCISE_DB = [
 var GROUP_COLOR = {push:'#ef4444',pull:'#3b82f6',legs:'#22c55e',core:'#f59e0b',custom:'#a855f7'};
 
 // ---- Custom exercises (user/AI-added, not in EXERCISE_DB) ----
-function getCustomExercises() { return JSON.parse(localStorage.getItem('gd_custom_ex') || '[]'); }
+function getCustomExercises() { return safeJSON('gd_custom_ex', []) || []; }
 function saveCustomExercises(list) {
   localStorage.setItem('gd_custom_ex', JSON.stringify(list));
-  if (window.FB_OK && window.FB) window.FB.saveSetting('customExercises', list).catch(function(){});
+  fbSaveSettingOrQueue('customExercises', list);
+}
+// Deleting a custom exercise hides it from the picker instead of dropping its definition.
+// Dropping it never stuck: rebuildCustomExercisesFromLog() re-creates any custom id the
+// strength log still references (on every Fitness open), and loadRemoteData() merges the
+// list as a union, so another device pushed it straight back. Keeping the definition also
+// keeps the history the delete prompt promises to keep readable. The hidden ids are synced.
+function getDeletedCustomExIds() { var v = safeJSON('gd_custom_ex_deleted', []); return Array.isArray(v) ? v : []; }
+function setDeletedCustomExIds(ids) {
+  localStorage.setItem('gd_custom_ex_deleted', JSON.stringify(ids));
+  fbSaveSettingOrQueue('customExDeleted', ids);
 }
 // Single lookup point: built-in DB first, then customs
 function getExById(id) {
@@ -7979,6 +8024,9 @@ function ensureCustomExercise(name) {
   if (!name) return null;
   var id = customExId(name);
   if (id === 'custom-') return null;
+  // Asked for again by name (typed, or from an AI plan) → it is wanted after all.
+  var hidden = getDeletedCustomExIds();
+  if (hidden.indexOf(id) >= 0) setDeletedCustomExIds(hidden.filter(function(x){ return x !== id; }));
   var list = getCustomExercises();
   if (!list.find(function(e){ return e.id === id; })) {
     list.push({id:id, name:name, muscle:'Custom', group:'custom', equipment:'—', tier:guessExerciseTier(name), emoji:'🏷️',
@@ -7999,7 +8047,8 @@ function addCustomExerciseFromSearch() {
 }
 function deleteCustomExercise(id) {
   if (!confirm('ลบท่ากำหนดเองนี้ออกจากรายการ? (ประวัติที่บันทึกไว้ยังอยู่)')) return;
-  saveCustomExercises(getCustomExercises().filter(function(e){ return e.id !== id; }));
+  var hidden = getDeletedCustomExIds();
+  if (hidden.indexOf(id) < 0) setDeletedCustomExIds(hidden.concat([id]));
   renderExList();
 }
 // Self-heal: rebuild custom defs from strength log entries (survives cache clear)
@@ -8509,7 +8558,9 @@ function filterExercises(group, btn) {
 }
 function renderExList() {
   var query = ((document.getElementById('ex-search-input') || {}).value || '').toLowerCase().trim();
+  var hiddenEx = getDeletedCustomExIds();
   var list = EXERCISE_DB.concat(getCustomExercises()).filter(function(ex) {
+    if (hiddenEx.indexOf(ex.id) >= 0) return false;
     var matchGroup = ST.curFilter === 'all' || ex.group === ST.curFilter;
     var matchSearch = !query || ex.name.toLowerCase().indexOf(query) >= 0 || ex.muscle.toLowerCase().indexOf(query) >= 0 || ex.equipment.toLowerCase().indexOf(query) >= 0;
     return matchGroup && matchSearch;
@@ -10840,7 +10891,7 @@ function loadSavedPlan() {
         if (typeof updateDash === 'function') updateDash();
       } else if (local && local.savedAt && (!remote.savedAt || local.savedAt > remote.savedAt)) {
         // This device generated/swapped a plan while offline — push it up.
-        window.FB.saveSetting('workoutPlan', local).catch(function(){});
+        fbSaveSettingOrQueue('workoutPlan', local);
       }
     }).catch(function(){});
   }
@@ -11031,7 +11082,7 @@ function generatePlan() {
     }
     var savedPlan = {plan: plan, savedAt: new Date().toISOString(), restDays: lockedRestDays};
     localStorage.setItem('gd_workout_plan', JSON.stringify(savedPlan));
-    if (window.FB_OK) window.FB.saveSetting('workoutPlan', savedPlan);
+    fbSaveSettingOrQueue('workoutPlan', savedPlan);
     // New plan can change which day is a rest day — today's effective goal may shift.
     clearGoalDependentCaches();
     renderPlan(plan);
@@ -11083,7 +11134,7 @@ function swapPlanDays() {
   saved.plan.days[idxB].theme = contentA.theme; saved.plan.days[idxB].exercises = contentA.exercises; saved.plan.days[idxB].note = contentA.note;
   saved.savedAt = new Date().toISOString();
   localStorage.setItem('gd_workout_plan', JSON.stringify(saved));
-  if (window.FB_OK && window.FB) window.FB.saveSetting('workoutPlan', saved).catch(function(){});
+  fbSaveSettingOrQueue('workoutPlan', saved);
   // The rest-day carb cut and today's effective goal depend on which day is which —
   // same cache-invalidation requirement as saveGoals()/handleSaveWeight() (see CLAUDE.md).
   clearGoalDependentCaches();
@@ -11402,8 +11453,11 @@ function initWeightTab() {
   if (window.FB_OK && window.FB && window.FB.loadWeights) {
     window.FB.loadWeights().then(function(ws){
       // Replay queued offline check-ins/deletes, or they vanish from the tab until a reload.
+      var wtSigBefore = stableStringify(safeJSON('gd_weight', []));
       WT.log = applyPendingFBQueue('weight', ws || []).sort(function(a,b){ return ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')); });
       localStorage.setItem('gd_weight', JSON.stringify(WT.log));
+      // A check-in synced from another device must not leave the cached analysis in place.
+      if (stableStringify(WT.log) !== wtSigBefore) clearGoalDependentCaches();
       _renderWeightTab();
     }).catch(function(){
       WT.log = JSON.parse(localStorage.getItem('gd_weight')||'[]');
@@ -14947,7 +15001,7 @@ function maybeShowOnboarding() {
 
 function markOnboarded() {
   try { localStorage.setItem('gd_onboarded_v2','1'); } catch(e){}
-  if (window.FB_OK && window.FB) window.FB.saveSetting('onboardedV2', true).catch(function(){});
+  fbSaveSettingOrQueue('onboardedV2', true);
 }
 
 function showOnboardingGate(prefill) {
