@@ -140,3 +140,13 @@ test('a real rate limit (429 RESOURCE_EXHAUSTED) still moves on to the next key'
 function kvDay() {
   return new Date(Date.now() + (7 - 4) * 3600000).toISOString().slice(0, 10);
 }
+
+test('the Worker default model and the frontend direct-call model are the same', async () => {
+  const worker = await loadWorker();
+  const res = await worker.fetch(new Request('https://worker.test/health'), env(fakeKV(), { GEMINI_MODEL: undefined }));
+  const { model } = await res.json();
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const m = /models\/([a-z0-9.\-]+):generateContent/.exec(html);
+  assert.ok(m, 'index.html calls a Gemini model directly');
+  assert.strictEqual(m[1], model, 'bump both places together');
+});

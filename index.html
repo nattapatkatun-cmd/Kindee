@@ -2649,7 +2649,7 @@ function legacyGeminiCall(key, body, timeoutMs, onProgress) {
     var controller = new AbortController();
     var timer = setTimeout(function() { controller.abort(); }, timeoutMs || 30000);
 
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + currentKey, {
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=' + currentKey, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
