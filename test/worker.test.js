@@ -32,7 +32,7 @@ function fakeKV(initial) {
 
 // Routes fetch() by URL. `gemini` is a queue of Gemini responses, one per call.
 function installFetch({ verified = true, allowed = true, gemini = [] }) {
-  const calls = { gemini: [] };
+  const calls = { gemini: [], bodies: [] };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
     const u = String(url);
@@ -46,6 +46,7 @@ function installFetch({ verified = true, allowed = true, gemini = [] }) {
     if (u.includes('generativelanguage')) {
       const key = new URL(u).searchParams.get('key');
       calls.gemini.push(key);
+      calls.bodies.push(JSON.parse(opts.body));
       const next = gemini.shift();
       return new Response(JSON.stringify(next), { status: 200 });
     }
@@ -61,11 +62,11 @@ const env = (kv, extra) => Object.assign({
   QUOTA: kv,
 }, extra || {});
 
-function aiRequest() {
+function aiRequest(extraBody) {
   return new Request('https://worker.test/gemini', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
-    body: JSON.stringify({ contents: [{ parts: [{ text: 'hi' }] }] }),
+    body: JSON.stringify(Object.assign({ contents: [{ parts: [{ text: 'hi' }] }] }, extraBody || {})),
   });
 }
 
@@ -155,4 +156,53 @@ test('no Gemini request sets temperature: the model default (1.0) is used everyw
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const hits = html.split('\n').filter((l) => /\btemperature\s*:/.test(l));
   assert.deepStrictEqual(hits, [], 'remove temperature from generationConfig (Gemini 3 default is 1.0)');
+});
+
+test('Worker: a Gemini 3 request with no thinkingConfig is sent with thinkingLevel low', async () => {
+  const worker = await loadWorker();
+  const f = installFetch({ gemini: [OK] });
+  try {
+    await worker.fetch(aiRequest({ generationConfig: { responseMimeType: 'application/json' } }), env(fakeKV()));
+    const sent = f.calls.bodies[0];
+    assert.deepStrictEqual(sent.generationConfig, { responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'low' } });
+    assert.deepStrictEqual(sent.contents, [{ parts: [{ text: 'hi' }] }], 'the rest of the body is untouched');
+  } finally { f.restore(); }
+});
+
+test('Worker: a caller-set thinkingConfig (thinkingBudget) is left alone and never mixed with thinkingLevel', async () => {
+  const worker = await loadWorker();
+  const f = installFetch({ gemini: [OK] });
+  try {
+    await worker.fetch(aiRequest({ generationConfig: { thinkingConfig: { thinkingBudget: 1024 } } }), env(fakeKV()));
+    assert.deepStrictEqual(f.calls.bodies[0].generationConfig, { thinkingConfig: { thinkingBudget: 1024 } });
+  } finally { f.restore(); }
+});
+
+test('Worker: thinkingLevel is not added for the 2.5 series, which takes thinkingBudget', async () => {
+  const worker = await loadWorker();
+  const f = installFetch({ gemini: [OK] });
+  try {
+    await worker.fetch(aiRequest(), env(fakeKV(), { GEMINI_MODEL: 'gemini-2.5-flash' }));
+    assert.strictEqual(f.calls.bodies[0].generationConfig, undefined);
+  } finally { f.restore(); }
+});
+
+const { load: loadExtract } = require('./helpers/extract');
+test('index.html withDefaultThinking mirrors the Worker rule', () => {
+  const ctx = loadExtract(['withDefaultThinking']);
+  const plain = { contents: [{ parts: [{ text: 'x' }] }] };
+  // The sandbox has its own Object prototype, so compare through JSON rather than deepStrictEqual.
+  const out = JSON.parse(JSON.stringify(ctx.withDefaultThinking(plain, 'gemini-3.8-flash')));
+  assert.deepStrictEqual(out.generationConfig, { thinkingConfig: { thinkingLevel: 'low' } });
+  assert.strictEqual(plain.generationConfig, undefined, 'the caller object is not mutated');
+  const budget = { generationConfig: { thinkingConfig: { thinkingBudget: 512 } } };
+  assert.strictEqual(ctx.withDefaultThinking(budget, 'gemini-3.8-flash'), budget);
+  assert.strictEqual(ctx.withDefaultThinking(plain, 'gemini-2.5-flash'), plain);
+});
+
+test('every Gemini call allows at least 90 s before the client gives up', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const short = html.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /\b(30000|40000|45000)\b/.test(l));
+  assert.deepStrictEqual(short, [], 'raise these Gemini timeouts to 90000');
+  assert.match(html, /timeoutMs \|\| 90000/);
 });

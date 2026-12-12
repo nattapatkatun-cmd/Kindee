@@ -25,7 +25,7 @@ const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 const FIREBASE_PROJECT_ID = 'kindee-f0cc1';
 // bump ทุกครั้งที่แก้ไฟล์นี้ — เปิด https://kindee.ojo0308.workers.dev/health
 // ในเบราว์เซอร์แล้วเทียบเลขนี้ เพื่อเช็คว่าโค้ดบน Cloudflare ตรงกับ repo หรือยัง
-const WORKER_VERSION = '2026-12-12.2';
+const WORKER_VERSION = '2026-12-12.3';
 
 export default {
   async fetch(request, env) {
@@ -136,7 +136,7 @@ async function handleGemini(request, env, cors) {
   if (!keys.length) return json({ error: 'config', message: 'Worker ยังไม่ได้ตั้งค่า GEMINI_KEYS' }, 500, cors);
 
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const body = await request.text();
+  const body = withDefaultThinking(await request.text(), model);
   const startIdx = used % keys.length; // กระจายโหลดข้าม keys
   let lastErr = null;
 
@@ -229,6 +229,24 @@ async function checkAllowlist(idToken, email, env) {
   } catch (e) {
     return false; // fail closed — network hiccup should not grant free AI access
   }
+}
+
+// Gemini 3 defaults thinking to a high level when none is set, which can delay the first token
+// past the app's client timeout. Kindee's calls are short structured outputs, so default to
+// "low" — but only when the caller set no thinkingConfig (a thinkingBudget is kept as-is;
+// thinkingLevel and thinkingBudget are never sent together) and only for Gemini 3 models,
+// since the 2.5 series does not take thinkingLevel. Unparseable bodies pass through unchanged.
+// Mirrored in index.html (withDefaultThinking) for the direct-call fallback.
+function withDefaultThinking(bodyText, model) {
+  if (!/^gemini-3/.test(model || '')) return bodyText;
+  let obj;
+  try { obj = JSON.parse(bodyText); } catch (e) { return bodyText; }
+  if (!obj || typeof obj !== 'object') return bodyText;
+  const cfg = obj.generationConfig;
+  if (cfg !== undefined && (!cfg || typeof cfg !== 'object')) return bodyText;
+  if (cfg && cfg.thinkingConfig) return bodyText;
+  obj.generationConfig = Object.assign({}, cfg || {}, { thinkingConfig: { thinkingLevel: 'low' } });
+  return JSON.stringify(obj);
 }
 
 function json(obj, status, cors) {
