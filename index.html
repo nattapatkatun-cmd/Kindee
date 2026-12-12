@@ -2581,7 +2581,7 @@ function geminiCall(key, body, timeoutMs, onProgress) {
   if (AI_PROXY_URL && window.AUTH_USER) {
     return window.AUTH_USER.getIdToken().then(function(token){
       var controller = new AbortController();
-      var timer = setTimeout(function(){ controller.abort(); }, timeoutMs || 45000);
+      var timer = setTimeout(function(){ controller.abort(); }, timeoutMs || 90000);
       return fetch(AI_PROXY_URL + '/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
@@ -2634,6 +2634,20 @@ function diagnoseAIProxy() {
         '(บางเครือข่ายบล็อกโดเมน workers.dev) ถ้ายังไม่หายให้แจ้งผู้ดูแลแอป';
     });
 }
+// Gemini 3 models default thinking to a high level when none is set, which can delay the first
+// token past the client timeout. Kindee's calls are short structured outputs, so default to
+// "low" — but only when the caller set no thinkingConfig at all (a thinkingBudget is kept
+// as-is; thinkingLevel and thinkingBudget are never sent together). Mirrors withDefaultThinking
+// in worker/worker.js, which applies the same rule to the proxy path.
+function withDefaultThinking(body, model) {
+  if (!/^gemini-3/.test(model || '')) return body;
+  var cfg = body && body.generationConfig;
+  if (cfg && typeof cfg !== 'object') return body;
+  if (cfg && cfg.thinkingConfig) return body;
+  var out = Object.assign({}, body);
+  out.generationConfig = Object.assign({}, cfg || {}, { thinkingConfig: { thinkingLevel: 'low' } });
+  return out;
+}
 function legacyGeminiCall(key, body, timeoutMs, onProgress) {
   var keys = S.apiKeys.filter(function(k){ return k && k.length > 0; });
   if (!keys.length) return Promise.reject(new Error('ไม่มี API Key — กรุณาตั้งค่าใน ⚙️'));
@@ -2647,13 +2661,13 @@ function legacyGeminiCall(key, body, timeoutMs, onProgress) {
   function tryFetch() {
     var currentKey = keys[keyIdx];
     var controller = new AbortController();
-    var timer = setTimeout(function() { controller.abort(); }, timeoutMs || 30000);
+    var timer = setTimeout(function() { controller.abort(); }, timeoutMs || 90000);
 
     return fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=' + currentKey, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify(body)
+      body: JSON.stringify(withDefaultThinking(body, 'gemini-3.8-flash'))
     }).then(function(r) {
       clearTimeout(timer);
       return r.json();
@@ -3501,7 +3515,7 @@ function analyzePhoto(extra) {
   }));
   geminiCall(key, {
       contents:[{parts: reqParts}]
-    }, 30000, function(msg){ showToast(msg, 'info'); })
+    }, 90000, function(msg){ showToast(msg, 'info'); })
   .then(function(data){
     document.getElementById('loadingDiv').style.display = 'none';
     document.getElementById('analyzeBtn').disabled = false;
@@ -3552,7 +3566,7 @@ function analyzeText(extra) {
     : sysBase) + NUTRITION_ESTIMATE_GUIDE + '\nถ้าผู้ใช้ระบุปริมาณ/ขนาดมา ให้ยึดตามที่ระบุเป็นหลัก';
   var menuText = valid.map(function(m,i){ return (i+1)+'. '+m.name.trim()+(m.portion.trim()?' ('+m.portion.trim()+')':''); }).join('\n');
   var userText = sys+'\n\nวิเคราะห์โภชนาการของ:\n'+menuText+(extra?'\nข้อมูลเพิ่มเติม: '+extra:'');
-  geminiCall(key, {contents:[{parts:[{text:userText}]}]}, 30000, function(msg){ showToast(msg,'info'); })
+  geminiCall(key, {contents:[{parts:[{text:userText}]}]}, 90000, function(msg){ showToast(msg,'info'); })
   .then(function(data){
     document.getElementById('loadingDiv').style.display = 'none';
     document.getElementById('analyzeTextBtn').disabled = false;
@@ -4258,7 +4272,7 @@ function generateMorningRecovery() {
   geminiCall(key, {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json' }
-  }, 45000, null)
+  }, 90000, null)
   .then(function(data) {
     btn.disabled = false;
     btn.innerHTML = '<span>🌅</span><span>วิเคราะห์ Recovery วันนี้</span>';
@@ -4598,7 +4612,7 @@ function generateDailySummary() {
   geminiCall(key, {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: { responseMimeType: 'application/json' }
-    }, 45000, function(msg) {
+    }, 90000, function(msg) {
       var el = document.getElementById('ai-loading-text');
       if (el) el.textContent = msg;
     })
@@ -6197,7 +6211,7 @@ function generateWeeklySummary() {
   geminiCall(key, {
     contents: [{ parts: [{ text: buildWeeklyNarrativePrompt(report) }] }],
     generationConfig: { responseMimeType: 'application/json' }
-  }, 40000)
+  }, 90000)
   .then(function(data){
     var candidates = data.candidates;
     var parts = candidates && candidates[0] && candidates[0].content && candidates[0].content.parts;
@@ -11063,7 +11077,7 @@ function generatePlan() {
   geminiCall(key, {
       contents: [{parts: [{text: prompt}]}],
       generationConfig: {responseMimeType: 'application/json'}
-    }, 45000, function(msg){ showToast(msg, 'info'); })
+    }, 90000, function(msg){ showToast(msg, 'info'); })
   .then(function(data){
     document.getElementById('planBtn').disabled = false;
     document.getElementById('planLoading').style.display = 'none';
@@ -12551,7 +12565,7 @@ function analyzeProgressPhotoAI(){
 
   var prompt='You are an expert physique and body composition analyst. Analyze this '+angle+' progress photo objectively — focus ONLY on body composition signals, not aesthetics or attractiveness.'+contextBlock+'\n\nProvide a DETAILED analysis. Respond in JSON only:\n{\n  "visualTrend": "leaner|same|softer|unclear",\n  "recompSignal": true|false,\n  "retentionSignal": true|false,\n  "waistVisual": "tighter|same|softer|unclear",\n  "muscleRetention": "good|fair|poor|unclear",\n  "subcutaneousFat": "reducing|stable|increasing|unclear",\n  "muscleDefinition": "improving|stable|decreasing|unclear",\n  "posture": "good|neutral|poor",\n  "confidenceScore": 0,\n  "summary": "2-3 ประโยคภาษาไทย สรุปภาพรวม body composition ที่เห็นจากรูปนี้",\n  "keyFindings": ["สังเกตที่ 1","สังเกตที่ 2","สังเกตที่ 3"],\n  "recommendation": "คำแนะนำเชิงปฏิบัติภาษาไทย 2-3 ข้อ สำหรับสัปดาห์หน้า",\n  "nextCheckPoint": "สิ่งที่ควรสังเกตในรูป progress ครั้งต่อไป (ภาษาไทย)"\n}';
 
-  geminiCall(key,{contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:_vpImgB64}}]}],generationConfig:{responseMimeType:'application/json'}},45000,null)
+  geminiCall(key,{contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:_vpImgB64}}]}],generationConfig:{responseMimeType:'application/json'}},90000,null)
   .then(function(data){
     var parts=data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts;
     var text=parts&&parts[0]?parts[0].text:''; if(!text) throw new Error('AI ไม่ส่งผลลัพธ์');
@@ -13528,7 +13542,7 @@ function runAIWeightDeepDive() {
 
   geminiCall(key,{
     contents:[{parts:[{text:prompt}]}]
-  },45000,function(msg){if(aiEl)aiEl.innerHTML='<div style="padding:10px;text-align:center;font-size:12px;color:var(--text3);">'+msg+'</div>';})
+  },90000,function(msg){if(aiEl)aiEl.innerHTML='<div style="padding:10px;text-align:center;font-size:12px;color:var(--text3);">'+msg+'</div>';})
   .then(function(data){
     var text=(data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts&&data.candidates[0].content.parts[0]&&data.candidates[0].content.parts[0].text)||'ไม่ได้รับข้อมูล';
     text=text.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>');
@@ -14083,7 +14097,7 @@ function handleSleepScreenshotFile(e) {
       geminiCall(key, {
         contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
         generationConfig: { responseMimeType: 'application/json' }
-      }, 30000, function(msg){ _sleepImportShowMsg(msg, 'info'); })
+      }, 90000, function(msg){ _sleepImportShowMsg(msg, 'info'); })
       .then(function(data){
         var candidates = data.candidates;
         if (!candidates || !candidates[0]) throw new Error('AI ไม่ส่งผลลัพธ์กลับมา');
@@ -15664,7 +15678,7 @@ function sendChatMessage(){
   geminiCall(key, {
     contents: contents,
     tools: [CHAT_LOG_MEAL_TOOL]
-  }, 30000, function(msg){ /* progress: keep typing dots */ })
+  }, 90000, function(msg){ /* progress: keep typing dots */ })
   .then(function(data){
     _hideChatTyping();
     var parts = [];
