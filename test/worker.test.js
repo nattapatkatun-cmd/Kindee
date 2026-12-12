@@ -150,3 +150,9 @@ test('the Worker default model and the frontend direct-call model are the same',
   assert.ok(m, 'index.html calls a Gemini model directly');
   assert.strictEqual(m[1], model, 'bump both places together');
 });
+
+test('no Gemini request sets temperature: the model default (1.0) is used everywhere', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const hits = html.split('\n').filter((l) => /\btemperature\s*:/.test(l));
+  assert.deepStrictEqual(hits, [], 'remove temperature from generationConfig (Gemini 3 default is 1.0)');
+});

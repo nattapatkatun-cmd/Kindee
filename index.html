@@ -3500,8 +3500,7 @@ function analyzePhoto(extra) {
     return {inline_data:{mime_type: 'image/jpeg', data: b64}};
   }));
   geminiCall(key, {
-      contents:[{parts: reqParts}],
-      generationConfig:{temperature:0.1}
+      contents:[{parts: reqParts}]
     }, 30000, function(msg){ showToast(msg, 'info'); })
   .then(function(data){
     document.getElementById('loadingDiv').style.display = 'none';
@@ -3553,7 +3552,7 @@ function analyzeText(extra) {
     : sysBase) + NUTRITION_ESTIMATE_GUIDE + '\nถ้าผู้ใช้ระบุปริมาณ/ขนาดมา ให้ยึดตามที่ระบุเป็นหลัก';
   var menuText = valid.map(function(m,i){ return (i+1)+'. '+m.name.trim()+(m.portion.trim()?' ('+m.portion.trim()+')':''); }).join('\n');
   var userText = sys+'\n\nวิเคราะห์โภชนาการของ:\n'+menuText+(extra?'\nข้อมูลเพิ่มเติม: '+extra:'');
-  geminiCall(key, {contents:[{parts:[{text:userText}]}],generationConfig:{temperature:0.1}}, 30000, function(msg){ showToast(msg,'info'); })
+  geminiCall(key, {contents:[{parts:[{text:userText}]}]}, 30000, function(msg){ showToast(msg,'info'); })
   .then(function(data){
     document.getElementById('loadingDiv').style.display = 'none';
     document.getElementById('analyzeTextBtn').disabled = false;
@@ -4258,7 +4257,7 @@ function generateMorningRecovery() {
 
   geminiCall(key, {
     contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.3, responseMimeType: 'application/json' }
+    generationConfig: { responseMimeType: 'application/json' }
   }, 45000, null)
   .then(function(data) {
     btn.disabled = false;
@@ -4598,7 +4597,7 @@ function generateDailySummary() {
 
   geminiCall(key, {
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.5, responseMimeType: 'application/json' }
+      generationConfig: { responseMimeType: 'application/json' }
     }, 45000, function(msg) {
       var el = document.getElementById('ai-loading-text');
       if (el) el.textContent = msg;
@@ -6197,7 +6196,7 @@ function generateWeeklySummary() {
   var key = S.apiKeys[S.currentKeyIndex] || S.apiKeys[0] || "";
   geminiCall(key, {
     contents: [{ parts: [{ text: buildWeeklyNarrativePrompt(report) }] }],
-    generationConfig: { temperature: 0.5, responseMimeType: 'application/json' }
+    generationConfig: { responseMimeType: 'application/json' }
   }, 40000)
   .then(function(data){
     var candidates = data.candidates;
@@ -11063,7 +11062,7 @@ function generatePlan() {
 
   geminiCall(key, {
       contents: [{parts: [{text: prompt}]}],
-      generationConfig: {temperature: 0.7, responseMimeType: 'application/json'}
+      generationConfig: {responseMimeType: 'application/json'}
     }, 45000, function(msg){ showToast(msg, 'info'); })
   .then(function(data){
     document.getElementById('planBtn').disabled = false;
@@ -12552,7 +12551,7 @@ function analyzeProgressPhotoAI(){
 
   var prompt='You are an expert physique and body composition analyst. Analyze this '+angle+' progress photo objectively — focus ONLY on body composition signals, not aesthetics or attractiveness.'+contextBlock+'\n\nProvide a DETAILED analysis. Respond in JSON only:\n{\n  "visualTrend": "leaner|same|softer|unclear",\n  "recompSignal": true|false,\n  "retentionSignal": true|false,\n  "waistVisual": "tighter|same|softer|unclear",\n  "muscleRetention": "good|fair|poor|unclear",\n  "subcutaneousFat": "reducing|stable|increasing|unclear",\n  "muscleDefinition": "improving|stable|decreasing|unclear",\n  "posture": "good|neutral|poor",\n  "confidenceScore": 0,\n  "summary": "2-3 ประโยคภาษาไทย สรุปภาพรวม body composition ที่เห็นจากรูปนี้",\n  "keyFindings": ["สังเกตที่ 1","สังเกตที่ 2","สังเกตที่ 3"],\n  "recommendation": "คำแนะนำเชิงปฏิบัติภาษาไทย 2-3 ข้อ สำหรับสัปดาห์หน้า",\n  "nextCheckPoint": "สิ่งที่ควรสังเกตในรูป progress ครั้งต่อไป (ภาษาไทย)"\n}';
 
-  geminiCall(key,{contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:_vpImgB64}}]}],generationConfig:{temperature:0.2,responseMimeType:'application/json'}},45000,null)
+  geminiCall(key,{contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:_vpImgB64}}]}],generationConfig:{responseMimeType:'application/json'}},45000,null)
   .then(function(data){
     var parts=data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts;
     var text=parts&&parts[0]?parts[0].text:''; if(!text) throw new Error('AI ไม่ส่งผลลัพธ์');
@@ -13528,8 +13527,7 @@ function runAIWeightDeepDive() {
     +'**EXPECTED:** เป้า goal-engine '+(d.forecast7d||'?')+' กก./สัปดาห์ (ถ้าทำ deficit ได้ตามแผน)'+(d.currentPace7d!==null&&d.currentPace7d!==undefined?' · pace ปัจจุบัน '+d.currentPace7d+' กก./สัปดาห์':'');
 
   geminiCall(key,{
-    contents:[{parts:[{text:prompt}]}],
-    generationConfig:{temperature:0.1}
+    contents:[{parts:[{text:prompt}]}]
   },45000,function(msg){if(aiEl)aiEl.innerHTML='<div style="padding:10px;text-align:center;font-size:12px;color:var(--text3);">'+msg+'</div>';})
   .then(function(data){
     var text=(data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts&&data.candidates[0].content.parts[0]&&data.candidates[0].content.parts[0].text)||'ไม่ได้รับข้อมูล';
@@ -14084,7 +14082,7 @@ function handleSleepScreenshotFile(e) {
         '"polarCardioStrain":<int|null>,"polarCardioTolerance":<int|null>}';
       geminiCall(key, {
         contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
-        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+        generationConfig: { responseMimeType: 'application/json' }
       }, 30000, function(msg){ _sleepImportShowMsg(msg, 'info'); })
       .then(function(data){
         var candidates = data.candidates;
@@ -15665,8 +15663,7 @@ function sendChatMessage(){
 
   geminiCall(key, {
     contents: contents,
-    tools: [CHAT_LOG_MEAL_TOOL],
-    generationConfig: { temperature: 0.4 }
+    tools: [CHAT_LOG_MEAL_TOOL]
   }, 30000, function(msg){ /* progress: keep typing dots */ })
   .then(function(data){
     _hideChatTyping();
