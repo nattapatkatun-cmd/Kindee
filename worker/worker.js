@@ -25,7 +25,7 @@ const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const FIREBASE_PROJECT_ID = 'kindee-f0cc1';
 // bump ทุกครั้งที่แก้ไฟล์นี้ — เปิด https://kindee.ojo0308.workers.dev/health
 // ในเบราว์เซอร์แล้วเทียบเลขนี้ เพื่อเช็คว่าโค้ดบน Cloudflare ตรงกับ repo หรือยัง
-const WORKER_VERSION = '2026-07-25.1';
+const WORKER_VERSION = '2026-12-12.1';
 
 export default {
   async fetch(request, env) {
@@ -85,6 +85,9 @@ async function handleGemini(request, env, cors) {
 
   const user = await verifyFirebaseToken(idToken, env);
   if (!user) return json({ error: 'auth', message: 'token ไม่ถูกต้องหรือหมดอายุ — ลอง login ใหม่' }, 401, cors);
+  if (!user.emailVerified) {
+    return json({ error: 'not_verified', message: 'ต้องยืนยันอีเมลก่อนใช้ฟีเจอร์ AI' }, 403, cors);
+  }
 
   // 1b) Closed-beta allowlist — เช็คผ่าน Firestore REST ด้วย idToken ตัวเดียวกับ
   // ที่ client ส่งมา (Firestore ตรวจ security rules ให้เองตาม auth context ของ
@@ -156,9 +159,11 @@ async function handleGemini(request, env, cors) {
         return json(data, 200, cors); // สำเร็จ — ส่ง response Gemini กลับตรง ๆ
       }
 
+      // Classify by the structured code/status, not by words in the message: a 400 such as
+      // "payload exceeds the limit" must not rotate keys or be read as an exhausted quota.
       const msg = (data.error.message || '').toLowerCase();
       const code = data.error.code;
-      const isRateLimit = code === 429 || msg.includes('quota') || msg.includes('rate') || msg.includes('limit');
+      const isRateLimit = code === 429 || data.error.status === 'RESOURCE_EXHAUSTED';
       const isOverload = code === 503 || msg.includes('overloaded') || msg.includes('high demand') || msg.includes('unavailable');
 
       lastErr = data.error;
@@ -168,7 +173,11 @@ async function handleGemini(request, env, cors) {
         continue; // ลอง key เดิมซ้ำ
       }
       if (isOverload) break; // ครบ retry → key ถัดไป
-      // error อื่น (เช่น request ผิดรูปแบบ) — ส่งกลับเลย ไม่มีประโยชน์ที่จะ rotate
+      // error อื่น (เช่น request ผิดรูปแบบ) — ไม่มีประโยชน์ที่จะ rotate และผู้ใช้ไม่ได้ผลลัพธ์
+      // จึงคืนโควตาที่หักไปตอนต้นก่อนส่ง error กลับ
+      if (env.QUOTA) {
+        await env.QUOTA.put(quotaKey, String(used), { expirationTtl: 172800 }).catch(() => {});
+      }
       return json({ error: data.error }, 200, cors);
     }
   }
@@ -203,7 +212,8 @@ async function verifyFirebaseToken(idToken, env) {
     const data = await resp.json();
     const u = data && data.users && data.users[0];
     if (!u || !u.localId) return null;
-    return { uid: u.localId, email: u.email || '' };
+    // emailVerified mirrors isAllowed() in firestore.rules: an unverified address is refused.
+    return { uid: u.localId, email: u.email || '', emailVerified: u.emailVerified === true };
   } catch (e) {
     return null;
   }
