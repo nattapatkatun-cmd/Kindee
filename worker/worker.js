@@ -11,7 +11,7 @@
 //   GEMINI_KEYS          (secret)  Gemini API keys คั่นด้วย comma เช่น "AIza...,AIza..."
 //   FIREBASE_WEB_API_KEY (text)    Web API key ของ Firebase project (ค่า apiKey ใน firebaseConfig)
 //   DAILY_LIMIT          (text)    โควตา AI ต่อ user ต่อวัน เช่น "20" (ไม่ตั้ง = 20)
-//   GEMINI_MODEL         (text)    โมเดล Gemini ที่ใช้ (ไม่ตั้ง = gemini-3.6-flash)
+//   GEMINI_MODEL         (text)    โมเดล Gemini ที่ใช้ (ไม่ตั้ง = gemini-2.5-flash)
 //   ALLOWED_ORIGIN       (text)    origin ของเว็บ เช่น "https://nattapatkatun-cmd.github.io" (ไม่ตั้ง = *)
 //   QUOTA_TZ_OFFSET_HOURS (text)   timezone offset ของผู้ใช้ สำหรับให้ "วัน" ของโควตาตรงกับ
 //                                  วันของแอป (localDateStr ตัดวันที่ตี 4) ไม่ตั้ง = 7 (ไทย)
@@ -20,16 +20,20 @@
 
 // Override ได้ด้วย env var GEMINI_MODEL ใน Cloudflare Dashboard (Variables)
 // เพื่อสลับไปรุ่นใหม่กว่า (เช่น flash รุ่นล่าสุด) โดยไม่ต้อง deploy โค้ดใหม่
-// gemini-3.8-flash has answered in 30-100 s since late November 2026 (2.5 Flash took 2-8 s on
-// the same requests), long enough that the app's 90 s timeout gave up on calorie estimates.
-// Google has reproduced the slowdown but not fixed it, so use 3.6 Flash until it is fixed;
-// switching back needs only GEMINI_MODEL in the dashboard.
-const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+// gemini-3.8-flash has answered in 30-100 s since late November 2026, and on Dec 14 2026
+// gemini-3.6-flash answered the same requests with 503 UNAVAILABLE ("high demand") or not at
+// all within the app's 90 s. gemini-2.5-flash answered these exact requests in 2-8 s through
+// Dec 11, so use it until the Gemini 3 Flash models are reliable again; switching back needs
+// only GEMINI_MODEL in the dashboard.
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+// The app gives up after 90 s. Stop trying Gemini well before that, so the person gets the
+// "AI busy, try again" message instead of a silent timeout, and their quota is given back.
+const GEMINI_BUDGET_MS = 60000;
 // Public value (also embedded in index.html's firebaseConfig) — not a secret.
 const FIREBASE_PROJECT_ID = 'kindee-f0cc1';
 // bump ทุกครั้งที่แก้ไฟล์นี้ — เปิด https://kindee.ojo0308.workers.dev/health
 // ในเบราว์เซอร์แล้วเทียบเลขนี้ เพื่อเช็คว่าโค้ดบน Cloudflare ตรงกับ repo หรือยัง
-const WORKER_VERSION = '2026-12-14.1';
+const WORKER_VERSION = '2026-12-14.2';
 
 export default {
   async fetch(request, env) {
@@ -148,19 +152,26 @@ async function handleGemini(request, env, cors) {
   // empty answer can be traced in Workers Logs instead of guessed at.
   const logCall = (fields) => console.log(JSON.stringify({ evt: 'gemini', model, ms: Date.now() - t0, ...fields }));
 
-  for (let attempt = 0; attempt < keys.length; attempt++) {
+  keyLoop: for (let attempt = 0; attempt < keys.length; attempt++) {
     const key = keys[(startIdx + attempt) % keys.length];
     for (let retry = 0; retry < 3; retry++) {
+      const left = GEMINI_BUDGET_MS - (Date.now() - t0);
+      if (left <= 0) {
+        lastErr = lastErr || { message: 'Gemini ไม่ตอบภายในเวลา' };
+        break keyLoop; // หมดเวลาที่ให้ไว้ → ตอบ error กลับก่อนแอปจะเลิกรอ
+      }
       let resp, data;
       try {
         resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(left) }
         );
         data = await resp.json();
       } catch (e) {
-        logCall({ attempt, retry, outcome: 'network' });
-        lastErr = { message: 'เชื่อมต่อ Gemini ไม่ได้: ' + (e && e.message) };
+        const timedOut = !!e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+        logCall({ attempt, retry, outcome: timedOut ? 'timeout' : 'network' });
+        lastErr = { message: timedOut ? 'Gemini ไม่ตอบภายในเวลา' : 'เชื่อมต่อ Gemini ไม่ได้: ' + (e && e.message) };
+        if (timedOut) break keyLoop;
         break; // network-level → ลอง key ถัดไป
       }
 
