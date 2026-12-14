@@ -162,7 +162,7 @@ test('Worker: a Gemini 3 request with no thinkingConfig is sent with thinkingLev
   const worker = await loadWorker();
   const f = installFetch({ gemini: [OK] });
   try {
-    await worker.fetch(aiRequest({ generationConfig: { responseMimeType: 'application/json' } }), env(fakeKV()));
+    await worker.fetch(aiRequest({ generationConfig: { responseMimeType: 'application/json' } }), env(fakeKV(), { GEMINI_MODEL: 'gemini-3.6-flash' }));
     const sent = f.calls.bodies[0];
     assert.deepStrictEqual(sent.generationConfig, { responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'low' } });
     assert.deepStrictEqual(sent.contents, [{ parts: [{ text: 'hi' }] }], 'the rest of the body is untouched');
@@ -173,7 +173,7 @@ test('Worker: a caller-set thinkingConfig (thinkingBudget) is left alone and nev
   const worker = await loadWorker();
   const f = installFetch({ gemini: [OK] });
   try {
-    await worker.fetch(aiRequest({ generationConfig: { thinkingConfig: { thinkingBudget: 1024 } } }), env(fakeKV()));
+    await worker.fetch(aiRequest({ generationConfig: { thinkingConfig: { thinkingBudget: 1024 } } }), env(fakeKV(), { GEMINI_MODEL: 'gemini-3.6-flash' }));
     assert.deepStrictEqual(f.calls.bodies[0].generationConfig, { thinkingConfig: { thinkingBudget: 1024 } });
   } finally { f.restore(); }
 });
@@ -222,4 +222,34 @@ test('every Gemini call allows at least 90 s before the client gives up', () => 
   const short = html.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /\b(30000|40000|45000)\b/.test(l));
   assert.deepStrictEqual(short, [], 'raise these Gemini timeouts to 90000');
   assert.match(html, /timeoutMs \|\| 90000/);
+});
+
+test('Worker: a Gemini call that never answers ends with an error and the quota back, before the app gives up', async () => {
+  const worker = await loadWorker();
+  const realFetch = globalThis.fetch;
+  const realTimeout = AbortSignal.timeout;
+  let geminiCalls = 0;
+  // A short budget stands in for the real 60 s: every signal the Worker makes fires at once.
+  AbortSignal.timeout = () => AbortSignal.abort(new DOMException('timed out', 'TimeoutError'));
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit')) {
+      return new Response(JSON.stringify({ users: [{ localId: 'uid-1', email: 'me@example.com', emailVerified: true }] }), { status: 200 });
+    }
+    if (u.includes('firestore.googleapis.com')) return new Response('{}', { status: 200 });
+    geminiCalls++;
+    if (opts.signal && opts.signal.aborted) throw opts.signal.reason;
+    throw new Error('the Gemini call was sent without a timeout');
+  };
+  try {
+    const kv = fakeKV();
+    const res = await worker.fetch(aiRequest(), env(kv));
+    const data = await res.json();
+    assert.ok(data.error && /ไม่พร้อมใช้งาน/.test(data.error.message), 'the app gets an error it can show');
+    assert.strictEqual(geminiCalls, 1, 'no further keys are tried once time is up');
+    assert.strictEqual(kv.store.get('q:uid-1:' + kvDay()), '0', 'the quota is given back');
+  } finally {
+    globalThis.fetch = realFetch;
+    AbortSignal.timeout = realTimeout;
+  }
 });

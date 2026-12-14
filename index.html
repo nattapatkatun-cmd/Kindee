@@ -2672,11 +2672,11 @@ function legacyGeminiCall(key, body, timeoutMs, onProgress) {
     var controller = new AbortController();
     var timer = setTimeout(function() { controller.abort(); }, timeoutMs || 90000);
 
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=' + currentKey, {
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + currentKey, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify(withDefaultThinking(body, 'gemini-3.6-flash'))
+      body: JSON.stringify(withDefaultThinking(body, 'gemini-2.5-flash'))
     }).then(function(r) {
       clearTimeout(timer);
       return r.json();
