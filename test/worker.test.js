@@ -200,6 +200,23 @@ test('index.html withDefaultThinking mirrors the Worker rule', () => {
   assert.strictEqual(ctx.withDefaultThinking(plain, 'gemini-2.5-flash'), plain);
 });
 
+test('geminiResponseText joins every text part and skips thought parts', () => {
+  const ctx = loadExtract(['geminiResponseText']);
+  const split = { candidates: [{ content: { parts: [{ text: '{"a":' }, { text: '1}', thoughtSignature: 'x' }] } }] };
+  assert.strictEqual(ctx.geminiResponseText(split), '{"a":1}');
+  const withThought = { candidates: [{ content: { parts: [{ text: 'thinking...', thought: true }, { text: '{}' }] } }] };
+  assert.strictEqual(ctx.geminiResponseText(withThought), '{}');
+  assert.strictEqual(ctx.geminiResponseText({}), '');
+  assert.strictEqual(ctx.geminiResponseText({ candidates: [{ finishReason: 'SAFETY' }] }), '');
+});
+
+test('no Gemini reply is read from parts[0] alone', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const hits = html.split('\n').map((l, i) => [i + 1, l.trim()])
+    .filter(([, l]) => /parts\[0\]\s*\??\s*\.?\s*(parts\[0\]\.)?text|content\.parts\[0\]/.test(l) && !l.startsWith('//'));
+  assert.deepStrictEqual(hits, [], 'use geminiResponseText(data)');
+});
+
 test('every Gemini call allows at least 90 s before the client gives up', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const short = html.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /\b(30000|40000|45000)\b/.test(l));

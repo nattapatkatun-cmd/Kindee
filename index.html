@@ -2648,6 +2648,15 @@ function withDefaultThinking(body, model) {
   out.generationConfig = Object.assign({}, cfg || {}, { thinkingConfig: { thinkingLevel: 'low' } });
   return out;
 }
+// The text of a Gemini reply. Gemini 3 can split one answer across several parts (and a
+// thought summary, when asked for, comes as a part marked thought), so reading parts[0]
+// alone can hand JSON.parse half an object. Join every non-thought text part instead.
+function geminiResponseText(data) {
+  var c = data && data.candidates && data.candidates[0];
+  var parts = (c && c.content && c.content.parts) || [];
+  return parts.filter(function(p){ return p && typeof p.text === 'string' && !p.thought; })
+    .map(function(p){ return p.text; }).join('');
+}
 function legacyGeminiCall(key, body, timeoutMs, onProgress) {
   var keys = S.apiKeys.filter(function(k){ return k && k.length > 0; });
   if (!keys.length) return Promise.reject(new Error('ไม่มี API Key — กรุณาตั้งค่าใน ⚙️'));
@@ -2663,11 +2672,11 @@ function legacyGeminiCall(key, body, timeoutMs, onProgress) {
     var controller = new AbortController();
     var timer = setTimeout(function() { controller.abort(); }, timeoutMs || 90000);
 
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=' + currentKey, {
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=' + currentKey, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify(withDefaultThinking(body, 'gemini-3.8-flash'))
+      body: JSON.stringify(withDefaultThinking(body, 'gemini-3.6-flash'))
     }).then(function(r) {
       clearTimeout(timer);
       return r.json();
@@ -3514,7 +3523,8 @@ function analyzePhoto(extra) {
     return {inline_data:{mime_type: 'image/jpeg', data: b64}};
   }));
   geminiCall(key, {
-      contents:[{parts: reqParts}]
+      contents:[{parts: reqParts}],
+      generationConfig: { responseMimeType: 'application/json' }
     }, 90000, function(msg){ showToast(msg, 'info'); })
   .then(function(data){
     document.getElementById('loadingDiv').style.display = 'none';
@@ -3522,7 +3532,7 @@ function analyzePhoto(extra) {
     var candidates = data.candidates;
     if(!candidates || !candidates[0]) throw new Error('AI ไม่ส่งผลลัพธ์กลับมา');
     var parts = candidates[0].content && candidates[0].content.parts;
-    var text = parts && parts[0] ? parts[0].text : '';
+    var text = geminiResponseText(data);
     if(!text) throw new Error('ไม่ได้รับข้อมูล (finishReason: '+(candidates[0].finishReason||'unknown')+')');
     var clean = text.replace(/```json|```/g,'').trim();
     var result = JSON.parse(clean);
@@ -3566,14 +3576,14 @@ function analyzeText(extra) {
     : sysBase) + NUTRITION_ESTIMATE_GUIDE + '\nถ้าผู้ใช้ระบุปริมาณ/ขนาดมา ให้ยึดตามที่ระบุเป็นหลัก';
   var menuText = valid.map(function(m,i){ return (i+1)+'. '+m.name.trim()+(m.portion.trim()?' ('+m.portion.trim()+')':''); }).join('\n');
   var userText = sys+'\n\nวิเคราะห์โภชนาการของ:\n'+menuText+(extra?'\nข้อมูลเพิ่มเติม: '+extra:'');
-  geminiCall(key, {contents:[{parts:[{text:userText}]}]}, 90000, function(msg){ showToast(msg,'info'); })
+  geminiCall(key, {contents:[{parts:[{text:userText}]}], generationConfig: { responseMimeType: 'application/json' }}, 90000, function(msg){ showToast(msg,'info'); })
   .then(function(data){
     document.getElementById('loadingDiv').style.display = 'none';
     document.getElementById('analyzeTextBtn').disabled = false;
     var candidates = data.candidates;
     if(!candidates || !candidates[0]) throw new Error('AI ไม่ส่งผลลัพธ์กลับมา');
     var parts = candidates[0].content && candidates[0].content.parts;
-    var text = parts && parts[0] ? parts[0].text : '';
+    var text = geminiResponseText(data);
     if(!text) throw new Error('ไม่ได้รับข้อมูล (finishReason: '+(candidates[0].finishReason||'unknown')+')');
     var clean = text.replace(/```json|```/g,'').trim();
     var result = JSON.parse(clean);
@@ -4279,7 +4289,7 @@ function generateMorningRecovery() {
     var candidates = data.candidates;
     if (!candidates||!candidates[0]) throw new Error('AI ไม่ส่งผลลัพธ์');
     var parts = candidates[0].content&&candidates[0].content.parts;
-    var text = parts&&parts[0] ? parts[0].text : '';
+    var text = geminiResponseText(data);
     if (!text) throw new Error('Response ว่าง');
     var r = JSON.parse(text.replace(/```json|```/g,'').trim());
     r = normalizeRecoveryResult(r, S.sleepData);
@@ -4623,7 +4633,7 @@ function generateDailySummary() {
     var candidates = data.candidates;
     if (!candidates || !candidates[0]) throw new Error('AI ไม่ส่งผลลัพธ์กลับมา');
     var parts = candidates[0].content && candidates[0].content.parts;
-    var text = parts && parts[0] ? parts[0].text : '';
+    var text = geminiResponseText(data);
     if (!text) throw new Error('Response ว่าง');
     var clean = text.replace(/```json|```/g, '').trim();
     var r = JSON.parse(clean);
@@ -6215,7 +6225,7 @@ function generateWeeklySummary() {
   .then(function(data){
     var candidates = data.candidates;
     var parts = candidates && candidates[0] && candidates[0].content && candidates[0].content.parts;
-    var text = parts && parts[0] ? parts[0].text : '';
+    var text = geminiResponseText(data);
     var clean = String(text||'').replace(/```json|```/g,'').trim();
     finishWeeklySummary(report, clean ? JSON.parse(clean) : null);
   })
@@ -11084,7 +11094,7 @@ function generatePlan() {
     var candidates = data.candidates;
     if (!candidates || !candidates[0]) throw new Error('AI ไม่ส่งผลลัพธ์กลับมา');
     var parts = candidates[0].content && candidates[0].content.parts;
-    var text = parts && parts[0] ? parts[0].text : '';
+    var text = geminiResponseText(data);
     if (!text) throw new Error('response ว่าง (finishReason: '+(candidates[0].finishReason||'unknown')+')');
     var clean = text.replace(/```json|```/g,'').trim();
     var plan = JSON.parse(clean);
@@ -12568,7 +12578,7 @@ function analyzeProgressPhotoAI(){
   geminiCall(key,{contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:_vpImgB64}}]}],generationConfig:{responseMimeType:'application/json'}},90000,null)
   .then(function(data){
     var parts=data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts;
-    var text=parts&&parts[0]?parts[0].text:''; if(!text) throw new Error('AI ไม่ส่งผลลัพธ์');
+    var text=geminiResponseText(data); if(!text) throw new Error('AI ไม่ส่งผลลัพธ์');
     var r=JSON.parse(text.replace(/```json|```/g,'').trim());
     _vpAnalysis=r;
 
@@ -13544,7 +13554,7 @@ function runAIWeightDeepDive() {
     contents:[{parts:[{text:prompt}]}]
   },90000,function(msg){if(aiEl)aiEl.innerHTML='<div style="padding:10px;text-align:center;font-size:12px;color:var(--text3);">'+msg+'</div>';})
   .then(function(data){
-    var text=(data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts&&data.candidates[0].content.parts[0]&&data.candidates[0].content.parts[0].text)||'ไม่ได้รับข้อมูล';
+    var text=(geminiResponseText(data))||'ไม่ได้รับข้อมูล';
     text=text.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>');
     // Sanitize before both rendering and caching — this is raw Gemini text with
     // only ** and \n reinterpreted, nothing else escaped.
@@ -14102,7 +14112,7 @@ function handleSleepScreenshotFile(e) {
         var candidates = data.candidates;
         if (!candidates || !candidates[0]) throw new Error('AI ไม่ส่งผลลัพธ์กลับมา');
         var parts = candidates[0].content && candidates[0].content.parts;
-        var text = parts && parts[0] ? parts[0].text : '';
+        var text = geminiResponseText(data);
         if (!text) throw new Error('ไม่ได้รับข้อมูล');
         var r = JSON.parse(text.replace(/```json|```/g,'').trim());
 
