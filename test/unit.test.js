@@ -1731,3 +1731,28 @@ test('Polar steps fill empty days and refresh their own, never a typed count', (
   const edited = Object.assign({}, first.steps, { '2026-12-24': 600 });
   assert.strictEqual(mergePolarSteps(edited, first.auto, later, '2026-12-25').dates.length, 0);
 });
+
+test('Polar sessions complete a waiting weight session, add cardio once, keep typed values', () => {
+  const { mergePolarExercises } = load(['mergePolarExercises'], {
+    consts: ['POLAR_STRENGTH_RE'],
+    prelude: require('fs').readFileSync(require('./helpers/extract').SOURCE, 'utf8').match(/\nvar POLAR_SPORTS = \[[\s\S]*?\n\];/)[0],
+  });
+  const opts = { dateOf: () => '2026-12-24', burnFor: (met, min) => Math.round(met * min), presets: [{ name: 'วิ่งถนน', icon: 'R', met: 8.5 }] };
+  const lift = { id: 'L1', start: '2026-12-24T18:00:00', min: 60, kcal: 500, avgHr: 118, sport: 'OTHER', detail: 'STRENGTH_TRAINING' };
+  const run = { id: 'R1', start: '2026-12-24T07:00:00', min: 30, kcal: 280, avgHr: 150, sport: 'RUNNING', detail: 'RUNNING' };
+  const pending = { id: 1, date: '2026-12-24', time: '19:05', met: 3.5, duration_min: 0, calories_burned: 0, polar_pending: true, exercises: [{}] };
+  const a = mergePolarExercises([pending], {}, [lift, run], opts);
+  const w = a.workouts.find((x) => x.id === 1);
+  assert.deepStrictEqual([w.duration_min, w.calories_burned, w.avg_hr, w.polar_pending], [60, 210, 118, undefined]);
+  assert.strictEqual(a.added, 1);
+  assert.strictEqual(a.workouts.find((x) => x.polar_id === 'R1').calories_burned, 280);
+  // Deleted afterwards: it stays deleted.
+  assert.strictEqual(mergePolarExercises([w], a.seen, [lift, run], opts).changed.length, 0);
+  const typed = { id: 2, date: '2026-12-24', duration_min: 32, calories_burned: 250, avg_hr: 0 };
+  const b = mergePolarExercises([typed], {}, [run], opts);
+  assert.strictEqual(b.added, 0);
+  assert.deepStrictEqual([b.workouts[0].calories_burned, b.workouts[0].avg_hr], [250, 150]);
+  // Weight session with no sets logged yet: not created, not marked, picked up later.
+  const c = mergePolarExercises([], {}, [lift], opts);
+  assert.strictEqual(JSON.stringify([c.waiting, c.changed.length, c.seen]), '[1,0,{}]');
+});
