@@ -1474,6 +1474,18 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 
     <!-- TAB: SLEEP -->
     <div id="ftab-content-sleep" style="display:none;">
+      <div class="card" id="daily-checkin-card" style="display:none;"></div>
+      <div class="card" id="polar-card" style="display:none;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div style="min-width:0;">
+            <div class="card-title" style="margin:0;">Polar</div>
+            <div id="polar-status-text" style="font-size:11px;color:var(--text3);margin-top:2px;line-height:1.5;"></div>
+          </div>
+          <button type="button" class="btn-secondary" id="polar-main-btn" style="margin:0;width:auto;flex-shrink:0;padding:8px 14px;" onclick="onPolarMainBtn()"></button>
+        </div>
+        <div id="polar-warning" style="display:none;font-size:11px;color:#eab308;line-height:1.6;margin-top:8px;overflow-wrap:anywhere;"></div>
+        <button type="button" id="polar-disconnect-btn" style="display:none;background:none;border:none;padding:8px 0 0;font-size:11px;color:var(--text3);text-decoration:underline;cursor:pointer;" onclick="disconnectPolar()">ยกเลิกการเชื่อมต่อ</button>
+      </div>
       <div class="card">
         <div class="card-title" style="margin-bottom:8px;">เทรนด์การนอน (14 วันล่าสุด)</div>
         <div id="sleep-trend-empty" style="text-align:center;padding:18px 0;color:var(--text3);font-size:12px;">ยังไม่มีข้อมูลพอ — บันทึก sleep อย่างน้อย 2 คืนเพื่อดู trend</div>
@@ -3120,6 +3132,8 @@ function loadRemoteData() {
     loadGoalInputs(); syncProfileWeightFromLatestCheckin(); render();
     updateFitnessUI();
     drainFBQueue();
+    // After the remote merge, so Polar fills gaps in the merged log rather than a stale one.
+    try { initPolar(); } catch(e){ console.error('polar init failed:', e); }
     try { maybeShowOnboarding(); } catch(e){ console.error('onboarding check failed:', e); }
     showToast('โหลดข้อมูลจาก Firebase ✅','success');
   }).catch(function(e){
@@ -13923,6 +13937,11 @@ function updateDashRecoveryCard(d) {
     (d.recoveryRec?'<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--surface);border-radius:8px;border:1px solid var(--border);"><div style="font-size:11px;color:var(--text3);">วันนี้แนะนำ:</div><div style="font-size:13px;font-weight:700;color:'+(SC.pc[d.recoveryRec]||'var(--text)')+';">⚡ '+d.recoveryRec+'</div></div>':'');
 }
 
+function setTodaySleepData(data) {
+  S.sleepData=data;
+  localStorage.setItem('gd_sleep',JSON.stringify(data));
+  if(window.FB_OK&&window.FB&&window.FB.saveSleepDoc){window.FB.saveSleepDoc(data).catch(function(){});}
+}
 function saveSleep() {
   var h=parseInt(document.getElementById('sleep-hours').value)||0;
   var m=parseInt(document.getElementById('sleep-minutes').value)||0;
@@ -13986,9 +14005,7 @@ function saveSleep() {
   var realToday=localDateStr();
   var isBackfill=(data.date!==realToday);
   if(!isBackfill){
-    S.sleepData=data;
-    localStorage.setItem('gd_sleep',JSON.stringify(data));
-    if(window.FB_OK&&window.FB&&window.FB.saveSleepDoc){window.FB.saveSleepDoc(data).catch(function(){});}
+    setTodaySleepData(data);
   }
   syncSleepLog(data);
   // หมายเหตุ: ไม่ส่ง webhook ที่นี่ — ส่งหลังวิเคราะห์ recovery แล้วเท่านั้น (มี recovery fields ครบ)
@@ -14770,9 +14787,14 @@ function syncSleepLog(data){
     bedtime:data.bedtime,wakeTime:data.wakeTime,consistency:data.consistency,sleepScore:data.sleepScore||null,
     scoreLabel:data.scoreLabel||null,recoveryScore:data.recoveryScore||null,recoveryEmoji:data.recoveryEmoji||null,
     recoveryResultHTML:data.recoveryResultHTML||null,recoveryData:data.recoveryData||null,recommendation:data.recoveryRec||null,
-    polarStrain:data.polarStrain||null,polarTolerance:data.polarTolerance||null};
+    polarStrain:data.polarStrain||null,polarTolerance:data.polarTolerance||null,
+    nightHR:data.nightHR||null,polarAuto:data.polarAuto||null};
   var i=log.findIndex(function(s){return s.date===data.date;});
   if(i>=0){ // merge, never overwrite existing values with null
+    // Not on the manual form, so a manual save must carry them over. A field the user changed
+    // no longer equals its polarAuto value, which is what marks it as theirs.
+    if(rec.nightHR==null && log[i].nightHR!=null) rec.nightHR=log[i].nightHR;
+    if(rec.polarAuto==null && log[i].polarAuto!=null) rec.polarAuto=log[i].polarAuto;
     if(rec.sleepScore==null && log[i].sleepScore!=null) rec.sleepScore=log[i].sleepScore;
     if(rec.scoreLabel==null && log[i].scoreLabel!=null) rec.scoreLabel=log[i].scoreLabel;
     if(rec.recoveryScore==null && log[i].recoveryScore!=null) rec.recoveryScore=log[i].recoveryScore;
@@ -14795,10 +14817,297 @@ function syncSleepLog(data){
   if (typeof renderSleepTrendChart === 'function') renderSleepTrendChart();
 }
 
+// ==================== POLAR (AccessLink via the Worker) ====================
+// The Worker holds the Polar token and returns one row per night in sleep-log units.
+// Rule: what the user typed wins; Polar only fills blanks and refreshes its own values.
+var POLAR_SYNC_MIN_GAP_MS = 15 * 60000;
+var _polar = { connected: false, busy: false };
+
+// Returns the updated record, or null when there is nothing to change. `polarAuto` remembers
+// the value Polar wrote per field: a field still equal to it is Polar's to refresh, any
+// other non-empty value was typed (or edited) by the user and is left alone.
+function mergePolarNight(existing, night) {
+  var out = Object.assign({}, existing || {}, { date: night.date });
+  var auto = Object.assign({}, out.polarAuto || {});
+  var changed = false;
+  function mine(k) { return out[k] == null || (auto[k] != null && auto[k] === out[k]); }
+  function put(k) {
+    if (night[k] == null || !mine(k)) return;
+    if (out[k] !== night[k]) { out[k] = night[k]; changed = true; }
+    if (auto[k] !== night[k]) { auto[k] = night[k]; changed = true; }
+  }
+  put('hours');
+  if (!(out.hours >= 1 && out.hours <= 14)) return null;   // a log row needs a real night
+  // With a typed sleep duration, Polar's other durations may not fit inside it.
+  if (night.timeInBed >= out.hours) put('timeInBed');
+  var deep = mine('deepSleep') && night.deepSleep != null ? night.deepSleep : (out.deepSleep || 0);
+  var rem = mine('remSleep') && night.remSleep != null ? night.remSleep : (out.remSleep || 0);
+  if (deep + rem <= Math.round(out.hours * 60)) { put('deepSleep'); put('remSleep'); }
+  // A typed bedtime and Polar's wake time (or the reverse) can describe two different nights.
+  if (mine('bedtime') && mine('wakeTime')) { put('bedtime'); put('wakeTime'); }
+  ['hrv', 'respRate', 'nightHR'].forEach(put);
+  // Strain and tolerance are only meaningful as a pair.
+  if (mine('polarStrain') && mine('polarTolerance')) { put('polarStrain'); put('polarTolerance'); }
+  if (!changed) return null;
+  out.polarAuto = auto;
+  return out;
+}
+
+// Writes Polar's nights into the sleep log, oldest first so each night's baseline and
+// consistency see the nights before it. Returns how many nights changed.
+function applyPolarNights(nights) {
+  var today = localDateStr(), count = 0;
+  (nights || []).slice().sort(function(a,b){ return a.date < b.date ? -1 : 1; }).forEach(function(n){
+    if (!n || !n.date || n.date > today) return;
+    var row = safeJSON('gd_sleep_log', []).filter(function(s){ return s.date === n.date; })[0] || null;
+    var rec = mergePolarNight(row, n);
+    if (!rec) return;
+    if (rec.hrv && !rec.hrvBaseline) {
+      var base = computeAutoHRVBaseline(rec.date);
+      if (base) rec.hrvBaseline = base.value;
+    }
+    if (rec.bedtime && rec.wakeTime) rec.consistency = computeConsistency(rec.bedtime, rec.wakeTime, rec.date);
+    var calc = calculateSleepScoreFromData(rec);
+    rec.sleepScore = calc.sleepScore; rec.scoreLabel = calc.scoreLabel;
+    rec.recoveryScore = calc.score;   rec.recoveryEmoji = calc.emoji;
+    if (rec.date === today) {
+      var totalMin = Math.round(rec.hours * 60), m = totalMin % 60;
+      var live = Object.assign({}, S.sleepData && S.sleepData.date === today ? S.sleepData : {}, rec,
+        { displayStr: Math.floor(totalMin / 60) + 'h' + (m ? ' ' + m + 'min' : '') });
+      setTodaySleepData(live);
+      if (typeof updateDashRecoveryCard === 'function') updateDashRecoveryCard(live);
+    }
+    syncSleepLog(rec);
+    count++;
+  });
+  return count;
+}
+
+// Never refill the form under someone who is typing in it.
+function _sleepFormIsBlank() {
+  return ['sleep-tib-h','sleep-tib-m','sleep-hours','sleep-minutes','sleep-deep-h','sleep-deep-m',
+    'sleep-rem-h','sleep-rem-m','sleep-rhr','sleep-hrv','sleep-resp-rate','sleep-bedtime','sleep-waketime',
+    'sleep-polar-strain','sleep-polar-tolerance'].every(function(id){
+      var el = document.getElementById(id); return !el || !el.value;
+    });
+}
+
+function polarCall(path, body) {
+  if (!AI_PROXY_URL || !window.AUTH_USER) return Promise.reject(new Error('ต้องเข้าสู่ระบบก่อน'));
+  return window.AUTH_USER.getIdToken().then(function(token){
+    return fetch(AI_PROXY_URL + '/polar/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify(body || {})
+    });
+  }).then(function(resp){
+    return resp.json().then(function(data){
+      if (resp.ok) return data;
+      var err = new Error((data && data.message) || 'Polar error');
+      err.code = data && data.error;
+      throw err;
+    });
+  });
+}
+
+function renderPolarCard(available) {
+  var card = document.getElementById('polar-card');
+  if (!card) return;
+  if (available != null) card.style.display = available ? '' : 'none';
+  var last = parseInt(localStorage.getItem('gd_polar_last_sync'), 10);
+  document.getElementById('polar-status-text').textContent = !_polar.connected
+    ? 'ดึงการนอน, HRV และ Cardio Load จาก Polar Flow อัตโนมัติ'
+    : 'เชื่อมต่อแล้ว' + (last ? ' · sync ล่าสุด ' + new Date(last).toLocaleString('th-TH', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }) : '') + ' · ค่าที่กรอกเองจะไม่ถูกทับ';
+  var btn = document.getElementById('polar-main-btn');
+  btn.textContent = _polar.busy ? 'กำลังทำงาน...' : _polar.connected ? 'Sync' : 'เชื่อมต่อ';
+  btn.disabled = _polar.busy;
+  document.getElementById('polar-disconnect-btn').style.display = _polar.connected ? '' : 'none';
+}
+
+function _polarBusy(on) { _polar.busy = on; renderPolarCard(); }
+
+// Runs after every cloud load: finishes a connection when Polar has just sent the user back
+// here with ?code=…&state=polar-…, otherwise checks the link and syncs if it is due.
+function initPolar() {
+  var q = new URLSearchParams(location.search);
+  var state = q.get('state') || '';
+  if (state.indexOf('polar-') === 0) {
+    history.replaceState(null, '', location.pathname);   // the code is single-use
+    if (!q.get('code')) { showToast('ยังไม่ได้เชื่อมต่อ Polar — ไม่ได้รับอนุญาต', 'error'); }
+    else {
+      return polarCall('exchange', { code: q.get('code'), state: state }).then(function(){
+        _polar.connected = true;
+        renderPolarCard(true);
+        return syncPolar(true);
+      }).catch(function(e){ renderPolarCard(true); showToast('เชื่อมต่อ Polar ไม่สำเร็จ: ' + e.message, 'error'); });
+    }
+  }
+  return polarCall('status').then(function(st){
+    _polar.connected = !!st.connected;
+    renderPolarCard(!!st.available);
+    var last = parseInt(localStorage.getItem('gd_polar_last_sync'), 10) || 0;
+    if (st.connected && Date.now() - last > POLAR_SYNC_MIN_GAP_MS) return syncPolar(false);
+  }).catch(function(){ /* offline, or a Worker without /polar yet: the card stays hidden */ });
+}
+
+function onPolarMainBtn() {
+  if (_polar.busy) return;
+  if (_polar.connected) { syncPolar(true); return; }
+  _polarBusy(true);
+  polarCall('connect').then(function(d){ location.href = d.url; })
+    .catch(function(e){ _polarBusy(false); showToast('เชื่อมต่อ Polar ไม่สำเร็จ: ' + e.message, 'error'); });
+}
+
+function syncPolar(announce) {
+  if (_polar.busy) return Promise.resolve();
+  _polarBusy(true);
+  return polarCall('sync').then(function(d){
+    var refill = _sleepFormIsBlank();
+    var count = applyPolarNights(d.nights);
+    localStorage.setItem('gd_polar_last_sync', String(Date.now()));
+    var dateEl = document.getElementById('sleep-date');
+    if (count && refill && (!dateEl || !dateEl.value || dateEl.value === localDateStr())) loadSleepUI();
+    var warnEl = document.getElementById('polar-warning');
+    var warns = (d.warnings || []).map(function(w){
+      return w.source + ' (' + w.problem + (w.fields && w.fields.length ? ': ' + w.fields.join(', ') : '') + ')';
+    });
+    warnEl.style.display = warns.length ? '' : 'none';
+    warnEl.textContent = warns.length ? 'อ่านข้อมูลบางส่วนจาก Polar ไม่ได้: ' + warns.join(' · ') : '';
+    if (announce) showToast(count ? 'Sync Polar แล้ว อัปเดต ' + count + ' คืน' : 'Sync Polar แล้ว ไม่มีข้อมูลใหม่', 'success');
+  }).catch(function(e){
+    if (e.code === 'not_connected') _polar.connected = false;
+    if (announce) showToast('Sync Polar ไม่สำเร็จ: ' + e.message, 'error');
+  }).then(function(){ _polarBusy(false); });
+}
+
+function disconnectPolar() {
+  if (_polar.busy || !confirm('ยกเลิกการเชื่อมต่อ Polar? ข้อมูลที่ sync มาแล้วจะยังอยู่')) return;
+  _polarBusy(true);
+  polarCall('disconnect').then(function(){
+    _polar.connected = false;
+    localStorage.removeItem('gd_polar_last_sync');
+    showToast('ยกเลิกการเชื่อมต่อ Polar แล้ว', 'success');
+  }).catch(function(e){ showToast('ยกเลิกไม่สำเร็จ: ' + e.message, 'error'); })
+    .then(function(){ _polarBusy(false); });
+}
+
+// ==================== DAILY CHECK-IN ====================
+// The latest night against the user's own previous 30 days (the night itself excluded, and at
+// least 5 nights, same convention as computeAutoHRVBaseline). `debtOf(date)` supplies sleep debt.
+var CHECKIN_WINDOW_DAYS = 30;
+var CHECKIN_MIN_NIGHTS = 5;
+function computeDailyCheckin(log, forDate, debtOf) {
+  var rows = (log || []).filter(function(s){ return s && s.date && s.date <= forDate && s.hours > 0; })
+    .sort(function(a,b){ return a.date < b.date ? -1 : 1; });
+  if (!rows.length) return null;
+  var last = rows[rows.length - 1];
+  function back(n) { var d = new Date(last.date + 'T12:00:00'); d.setDate(d.getDate() - n); return localDateStr(d); }
+  var cutoff = back(CHECKIN_WINDOW_DAYS), byDate = {};
+  rows.forEach(function(s){ if (s.date >= cutoff) byDate[s.date] = s; });
+  var days = [];
+  for (var i = CHECKIN_WINDOW_DAYS; i >= 0; i--) days.push(back(i));
+  function metric(key, label, unit, dec, better, get) {
+    var series = days.map(function(d){
+      var v = byDate[d] ? parseFloat(get(byDate[d])) : NaN;
+      return isFinite(v) ? v : null;
+    });
+    var prev = series.slice(0, -1).filter(function(v){ return v != null; });
+    var avg = prev.length >= CHECKIN_MIN_NIGHTS ? prev.reduce(function(a,b){ return a + b; }, 0) / prev.length : null;
+    var value = series[series.length - 1];
+    var p = Math.pow(10, dec);
+    // Difference of the two numbers as displayed, so the row always adds up on screen.
+    var diff = value != null && avg != null ? (Math.round(value * p) - Math.round(avg * p)) / p : null;
+    return { key: key, label: label, unit: unit, dec: dec, better: better, value: value, avg: avg, diff: diff, series: series };
+  }
+  return {
+    date: last.date,
+    night: last,
+    week: days.slice(-7).map(function(d){ return { date: d, score: byDate[d] && byDate[d].sleepScore != null ? byDate[d].sleepScore : null }; }),
+    metrics: [
+      metric('score', 'Sleep Score', '', 0, 'up', function(s){ return s.sleepScore; }),
+      metric('hours', 'ชั่วโมงนอน', 'ชม.', 1, 'up', function(s){ return s.hours; }),
+      metric('debt', 'หนี้การนอน', 'ชม.', 1, 'down', function(s){ return debtOf(s.date); }),
+      metric('efficiency', 'Efficiency', '%', 0, 'up', function(s){ return s.timeInBed >= s.hours ? s.hours / s.timeInBed * 100 : null; }),
+      metric('consistency', 'Consistency', '', 0, 'up', function(s){ return s.consistency; }),
+      metric('hrv', 'HRV', 'ms', 0, 'up', function(s){ return s.hrv; }),
+      metric('rhr', 'Resting HR', 'bpm', 0, 'down', function(s){ return s.rhr; }),
+      metric('nightHR', 'ชีพจรขณะหลับ', 'bpm', 0, 'down', function(s){ return s.nightHR; }),
+      metric('respRate', 'อัตราหายใจ', '/นาที', 1, null, function(s){ return s.respRate; }),
+      metric('strain', 'Cardio Strain', '', 0, null, function(s){ return s.polarStrain; })
+    ].filter(function(m){ return m.value != null || m.avg != null; })
+  };
+}
+
+function checkinSparkline(series) {
+  var vals = series.filter(function(v){ return v != null; });
+  if (vals.length < 2) return '';
+  var min = Math.min.apply(null, vals), span = Math.max.apply(null, vals) - min, W = 72, H = 22, last = '';
+  var pts = [];
+  series.forEach(function(v, i){
+    if (v == null) return;
+    var x = (2 + i / (series.length - 1) * (W - 4)).toFixed(1);
+    var y = (span ? 3 + (1 - (v - min) / span) * (H - 6) : H / 2).toFixed(1);
+    pts.push(x + ',' + y);
+    if (i === series.length - 1) last = '<circle cx="' + x + '" cy="' + y + '" r="2.2" fill="#8b5cf6"/>';
+  });
+  return '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true">' +
+    '<polyline points="' + pts.join(' ') + '" fill="none" stroke="#8b5cf6" stroke-width="1.5" stroke-linejoin="round" stroke-opacity="0.75"/>' + last + '</svg>';
+}
+
+function renderDailyCheckin() {
+  var card = document.getElementById('daily-checkin-card');
+  if (!card) return;
+  var today = localDateStr();
+  var c = computeDailyCheckin(safeJSON('gd_sleep_log', []), today, function(d){ var x = computeSleepDebt(d); return x ? x.hours : null; });
+  card.style.display = c ? '' : 'none';
+  if (!c) return;
+  function fmt(v, m) { return v == null ? '—' : v.toFixed(m.dec); }
+  function scoreColor(v) { return v >= 70 ? '#22c55e' : v >= 40 ? '#eab308' : '#ef4444'; }   // same bands as recoveryScore
+  function dayLabel(d, opt) { return new Date(d + 'T12:00:00').toLocaleDateString('th-TH', opt); }
+  function tile(label, value, sub, color) {
+    return '<div style="background:var(--surface2);border-radius:12px;padding:10px 8px;text-align:center;min-width:0;">' +
+      '<div style="font-size:10px;color:var(--text3);">' + label + '</div>' +
+      '<div style="font-size:20px;font-weight:800;line-height:1.3;color:' + (color || 'var(--text)') + ';">' + value + '</div>' +
+      '<div style="font-size:10px;color:var(--text3);">' + sub + '</div></div>';
+  }
+  var by = {}; c.metrics.forEach(function(m){ by[m.key] = m; });
+  function avgText(m) { return m && m.avg != null ? 'เฉลี่ย ' + fmt(m.avg, m) : 'ยังไม่มีค่าเฉลี่ย'; }
+  var n = c.night, score = by.score && by.score.value;
+  var hasLoad = n.polarStrain != null && n.polarTolerance;
+  var html = '<div class="card-title" style="margin:0;">Daily check-in</div>' +
+    '<div style="font-size:11px;color:var(--text3);margin:2px 0 12px;">' +
+      (c.date === today ? 'คืนที่ผ่านมา' : 'ยังไม่มีข้อมูลวันนี้ แสดงของ ' + dayLabel(c.date, { weekday:'short', day:'numeric', month:'short' })) + ' เทียบ 30 วันก่อนหน้า</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:14px;">' +
+      tile('Sleep Score', score != null ? score : '—', avgText(by.score), score != null ? scoreColor(score) : null) +
+      tile('HRV', by.hrv ? fmt(by.hrv.value, by.hrv) : '—', avgText(by.hrv)) +
+      tile('Cardio Load', hasLoad ? Math.round(n.polarStrain / n.polarTolerance * 100) + '%' : '—', hasLoad ? 'ของ Tolerance' : 'ไม่มีข้อมูล') +
+    '</div>' +
+    '<div style="font-size:11px;font-weight:700;color:var(--text3);margin-bottom:6px;">Sleep Score 7 วัน</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:14px;">' +
+    c.week.map(function(d){
+      return '<div style="text-align:center;"><div style="height:64px;display:flex;flex-direction:column;justify-content:flex-end;">' +
+        '<div style="font-size:10px;color:var(--text2);">' + (d.score != null ? d.score : '—') + '</div>' +
+        '<div style="height:' + (d.score != null ? Math.max(3, Math.round(d.score * 0.48)) : 2) + 'px;border-radius:4px;background:' + (d.score != null ? scoreColor(d.score) : 'var(--border)') + ';"></div></div>' +
+        '<div style="font-size:10px;color:var(--text3);margin-top:3px;">' + dayLabel(d.date, { weekday:'narrow' }) + '</div></div>';
+    }).join('') + '</div>' +
+    '<div style="font-size:11px;font-weight:700;color:var(--text3);margin-bottom:2px;">Baseline ของคุณ</div>' +
+    c.metrics.map(function(m){
+      var good = m.diff && m.better ? (m.diff > 0) === (m.better === 'up') : null;
+      var color = good == null ? 'var(--text3)' : good ? '#22c55e' : '#ef4444';
+      return '<div data-metric="' + m.key + '" style="display:grid;grid-template-columns:minmax(0,1fr) 72px 62px 44px;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--border);">' +
+        '<div style="min-width:0;"><div style="font-size:12px;color:var(--text);">' + m.label + '</div><div style="font-size:10px;color:var(--text3);">' + avgText(m) + '</div></div>' +
+        '<div>' + checkinSparkline(m.series) + '</div>' +
+        '<div style="text-align:right;font-size:14px;font-weight:700;color:var(--text);">' + fmt(m.value, m) + (m.value != null && m.unit ? '<div style="font-size:9px;font-weight:400;color:var(--text3);">' + m.unit + '</div>' : '') + '</div>' +
+        '<div style="text-align:right;font-size:11px;font-weight:600;color:' + color + ';">' + (m.diff == null ? '' : (m.diff > 0 ? '+' : '') + m.diff.toFixed(m.dec)) + '</div></div>';
+    }).join('');
+  card.innerHTML = html;
+}
+
 // ── Sleep trend chart (Sleep tab) — last 14 nights: hours slept (bars) +
 // Sleep Score (line), reusing the same gd_sleep_log the Insights correlations use.
 var _sleepTrendChart = null;
 function renderSleepTrendChart() {
+  try { renderDailyCheckin(); } catch(e) { console.error('daily check-in failed:', e); }
   var emptyEl = document.getElementById('sleep-trend-empty');
   var wrapEl = document.getElementById('sleep-trend-wrap');
   var canvas = document.getElementById('sleepTrendChart');

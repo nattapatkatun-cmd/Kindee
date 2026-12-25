@@ -1670,3 +1670,51 @@ test('every goal-dependent cache is cleared in one place', () => {
   assert.strictEqual((src.match(/removeItem\('gd_wt_ai_result'\)/g) || []).length, 2,
     'only the intentional APP_LOGIC_VERSION and calorie-context partial clears may remain');
 });
+
+// ── Polar sync: typed values win ──
+const POLAR_NIGHT = { date: '2026-12-24', hours: 6.75, timeInBed: 7.5, deepSleep: 75, remSleep: 90,
+  bedtime: '23:40', wakeTime: '07:10', hrv: 48, respRate: 14.3, nightHR: 52, polarStrain: 58, polarTolerance: 46 };
+
+test('Polar never overwrites a typed value, fills only blanks, and refreshes its own', () => {
+  const { mergePolarNight } = load(['mergePolarNight']);
+  const typed = mergePolarNight({ date: '2026-12-24', hours: 7, hrv: 60, rhr: 55 }, POLAR_NIGHT);
+  assert.strictEqual(typed.hours, 7);
+  assert.strictEqual(typed.hrv, 60);
+  assert.strictEqual(typed.rhr, 55);
+  assert.strictEqual(typed.deepSleep, 75, 'a blank is filled');
+
+  const first = mergePolarNight(null, POLAR_NIGHT);
+  assert.strictEqual(first.rhr, undefined, 'the night average is never stored as a resting HR');
+  assert.strictEqual(mergePolarNight(first, POLAR_NIGHT), null, 'the same data again changes nothing');
+  const later = Object.assign({}, POLAR_NIGHT, { hrv: 50, polarStrain: 61 });
+  assert.strictEqual(mergePolarNight(first, later).polarStrain, 61, "Polar's own value is refreshed");
+  const edited = Object.assign({}, first, { hrv: 44 });
+  assert.strictEqual(mergePolarNight(edited, later).hrv, 44, 'an edited value has become the user\'s');
+});
+
+test('Polar durations that do not fit a typed sleep duration are left out', () => {
+  const { mergePolarNight } = load(['mergePolarNight']);
+  const r = mergePolarNight({ date: '2026-12-24', hours: 2 }, POLAR_NIGHT);
+  assert.strictEqual(r.deepSleep, undefined, '165 min of stages cannot fit in 2 h');
+  const long = mergePolarNight({ date: '2026-12-24', hours: 8 }, POLAR_NIGHT);
+  assert.strictEqual(long.timeInBed, undefined, '7.5 h in bed cannot hold 8 h of sleep');
+  assert.strictEqual(mergePolarNight(null, { date: '2026-12-24', hrv: 50 }), null, 'no night, no row');
+});
+
+test('daily check-in compares the latest night with the 30 days before it', () => {
+  const { computeDailyCheckin } = load(['computeDailyCheckin', 'localDateStr'], { consts: ['CHECKIN_WINDOW_DAYS', 'CHECKIN_MIN_NIGHTS'] });
+  const log = [{ date: '2026-10-01', hours: 1, hrv: 10 }]; // outside the window
+  for (let d = 10; d <= 15; d++) log.push({ date: '2026-12-' + d, hours: 7, timeInBed: 8, hrv: 50, sleepScore: 70 });
+  log.push({ date: '2026-12-16', hours: 8, timeInBed: 8, hrv: 56, sleepScore: 90 });
+  const c = computeDailyCheckin(log, '2026-12-18', () => 1);
+  const m = Object.fromEntries(c.metrics.map((x) => [x.key, x]));
+  assert.strictEqual(c.date, '2026-12-16');
+  assert.strictEqual(m.hrv.avg, 50, 'the night itself and older nights are not in its baseline');
+  assert.strictEqual(m.hrv.diff, 6);
+  assert.strictEqual(m.hrv.series.length, 31);
+  assert.strictEqual(m.efficiency.value, 100);
+  assert.ok(!m.rhr, 'a metric with no data is left out');
+  assert.deepStrictEqual(Array.from(c.week, (w) => w.score), [70, 70, 70, 70, 70, 70, 90]);
+  assert.strictEqual(computeDailyCheckin(log.slice(-4), '2026-12-18', () => 1).metrics[0].avg, null, 'under 5 nights there is no baseline');
+  assert.strictEqual(computeDailyCheckin([], '2026-12-18', () => 1), null);
+});

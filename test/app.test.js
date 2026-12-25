@@ -1044,3 +1044,45 @@ test('undoing a meal delete does not drop a meal logged while the undo toast was
   assert.ok(r.newer, 'the meal logged during the toast is kept');
   await page.close();
 });
+
+test('a Polar sync updates the log, today and the check-in, and a manual save keeps its marks', async () => {
+  const seed = buildSeed();
+  const today = dateBack(0), yesterday = dateBack(1);
+  seed.gd_sleep_log = seed.gd_sleep_log.filter((s) => s.date !== today);
+  seed.gd_sleep = seed.gd_sleep_log[seed.gd_sleep_log.length - 1];
+  const page = await openApp(browser, seed);
+  const r = await page.evaluate(({ today, yesterday }) => {
+    window.FB_OK = false; window.FB = null;
+    const night = (date) => ({ date, hours: 7.5, timeInBed: 8, deepSleep: 80, remSleep: 100, bedtime: '23:30', wakeTime: '07:30',
+      hrv: 64, respRate: 14.2, nightHR: 51, polarStrain: 58, polarTolerance: 60 });
+    showPage('fitness'); showFitnessTab('sleep');
+    const changed = applyPolarNights([night(today), night(yesterday)]);
+    const row = (d) => JSON.parse(localStorage.getItem('gd_sleep_log')).find((s) => s.date === d);
+    const out = { changed, again: applyPolarNights([night(today), night(yesterday)]), today: row(today), yesterday: row(yesterday),
+      live: S.sleepData.date, dirty: !!getSyncDirty('gd_sleep_log')[today] };
+    loadSleepUI();
+    document.getElementById('sleep-hrv').value = '40';
+    saveSleep();
+    applyPolarNights([Object.assign(night(today), { polarStrain: 62 })]);
+    out.afterManual = row(today);
+    const card = document.getElementById('daily-checkin-card');
+    out.card = { shown: card.style.display !== 'none', rows: card.querySelectorAll('[data-metric]').length, bad: /NaN|undefined/.test(card.innerHTML) };
+    out.polarHidden = document.getElementById('polar-card').style.display === 'none';
+    return out;
+  }, { today, yesterday });
+  assert.strictEqual(r.changed, 2);
+  assert.strictEqual(r.again, 0, 'a second identical sync is a no-op');
+  assert.strictEqual(r.today.hrvBaseline, 61, 'baseline comes from the previous nights');
+  assert.ok(r.today.sleepScore > 0);
+  assert.strictEqual(r.live, today);
+  assert.ok(r.dirty, 'marked for upload');
+  assert.strictEqual(r.yesterday.hrv, 61, 'the typed HRV is kept');
+  assert.strictEqual(r.yesterday.polarStrain, 58, 'the blank is filled');
+  assert.strictEqual(r.afterManual.hrv, 40, 'the typed correction survives the next sync');
+  assert.strictEqual(r.afterManual.polarStrain, 62, "Polar's own field still refreshes after a manual save");
+  assert.strictEqual(r.afterManual.nightHR, 51);
+  assert.ok(r.card.shown && r.card.rows >= 8 && !r.card.bad, JSON.stringify(r.card));
+  assert.ok(r.polarHidden, 'hidden until the Worker says it is available');
+  await noErrors(page, 'Polar sync');
+  await page.close();
+});

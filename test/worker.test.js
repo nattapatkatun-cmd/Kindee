@@ -253,3 +253,128 @@ test('Worker: a Gemini call that never answers ends with an error and the quota 
     AbortSignal.timeout = realTimeout;
   }
 });
+
+// ── Polar AccessLink ──
+const polarEnv = (kv, extra) => env(fakeKV(), Object.assign({
+  POLAR: kv, POLAR_CLIENT_ID: 'cid', POLAR_CLIENT_SECRET: 'csecret', POLAR_OWNER_EMAIL: 'Me@Example.com',
+}, extra || {}));
+const polarKV = (initial) => {
+  const kv = fakeKV(initial);
+  kv.delete = async (k) => { kv.store.delete(k); };
+  return kv;
+};
+const polarReq = (p, body) => new Request('https://worker.test/polar/' + p, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
+  body: JSON.stringify(body || {}),
+});
+const LINKED = { 'polar:uid-1': JSON.stringify({ token: 'polar-tok', polarUserId: 7 }) };
+const NIGHT = {
+  date: '2026-12-24', sleep_start_time: '2026-12-23T23:40:00+07:00', sleep_end_time: '2026-12-24T07:10:00+07:00',
+  light_sleep: 14400, deep_sleep: 4500, rem_sleep: 5400, unrecognized_sleep_stage: 0,
+};
+
+function installPolar(routes) {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes('identitytoolkit')) {
+      return new Response(JSON.stringify({ users: [{ localId: 'uid-1', email: 'me@example.com', emailVerified: true }] }), { status: 200 });
+    }
+    calls.push({ u, opts });
+    for (const [frag, reply] of Object.entries(routes)) {
+      if (u.endsWith(frag)) return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), { status: reply.status || 200 });
+    }
+    throw new Error('unexpected fetch ' + u);
+  };
+  return { calls, restore: () => { globalThis.fetch = real; } };
+}
+
+test('Polar: only the owner account can use it, and it is hidden until configured', async () => {
+  const worker = await loadWorker();
+  const f = installPolar({});
+  try {
+    const status = async (e) => (await worker.fetch(polarReq('status'), e)).json();
+    assert.deepStrictEqual(await status(polarEnv(polarKV())), { available: true, connected: false });
+    assert.strictEqual((await status(polarEnv(polarKV(), { POLAR_OWNER_EMAIL: 'other@example.com' }))).available, false);
+    assert.strictEqual((await status(polarEnv(polarKV(), { POLAR_CLIENT_SECRET: '' }))).available, false);
+    const res = await worker.fetch(polarReq('sync'), polarEnv(polarKV(LINKED), { POLAR_OWNER_EMAIL: 'other@example.com' }));
+    assert.strictEqual(res.status, 403);
+    assert.strictEqual(f.calls.length, 0, 'Polar is never called for anyone else');
+  } finally { f.restore(); }
+});
+
+test('Polar: connect then exchange stores the token server-side; the state works once', async () => {
+  const worker = await loadWorker();
+  const kv = polarKV();
+  const f = installPolar({ '/oauth2/token': { body: { access_token: 'polar-tok', x_user_id: 7 } }, '/v3/users': { status: 409, body: {} } });
+  try {
+    const url = new URL((await (await worker.fetch(polarReq('connect'), polarEnv(kv))).json()).url);
+    const state = url.searchParams.get('state');
+    assert.ok(state.startsWith('polar-'), 'initPolar() recognises its own state by this prefix');
+    const res = await worker.fetch(polarReq('exchange', { code: 'c', state }), polarEnv(kv));
+    const text = await res.text();
+    assert.strictEqual(res.status, 200, text);
+    assert.ok(!text.includes('polar-tok'), 'the token never reaches the app');
+    assert.strictEqual(JSON.parse(kv.store.get('polar:uid-1')).token, 'polar-tok');
+    const again = await worker.fetch(polarReq('exchange', { code: 'c', state }), polarEnv(kv));
+    assert.strictEqual(again.status, 400);
+  } finally { f.restore(); }
+});
+
+test("Polar: a state issued to another account is refused", async () => {
+  const worker = await loadWorker();
+  const f = installPolar({});
+  try {
+    const res = await worker.fetch(polarReq('exchange', { code: 'c', state: 'polar-x' }), polarEnv(polarKV({ 'state:polar-x': 'uid-2' })));
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(f.calls.length, 0);
+  } finally { f.restore(); }
+});
+
+test('Polar: sync merges the three sources into one night dated by the wake morning', async () => {
+  const worker = await loadWorker();
+  const f = installPolar({
+    '/users/sleep': { body: { nights: [NIGHT] } },
+    '/users/nightly-recharge': { body: { recharges: [{ date: '2026-12-24', heart_rate_avg: 52, heart_rate_variability_avg: 48, breathing_rate_avg: 14.26 }] } },
+    '/users/cardio-load': { body: [{ date: '2026-12-24', strain: 57.6, tolerance: 46.2 }, { date: '2026-12-23', strain: 0, tolerance: 0 }] },
+  });
+  try {
+    const d = await (await worker.fetch(polarReq('sync'), polarEnv(polarKV(LINKED)))).json();
+    assert.deepStrictEqual(d.warnings, []);
+    assert.deepStrictEqual(d.nights, [{
+      date: '2026-12-24', hours: 6.75, timeInBed: 7.5, deepSleep: 75, remSleep: 90, bedtime: '23:40', wakeTime: '07:10',
+      hrv: 48, respRate: 14.3, nightHR: 52, polarStrain: 58, polarTolerance: 46,
+    }]);
+  } finally { f.restore(); }
+});
+
+test('Polar: an unexpected response is reported by field name and writes nothing', async () => {
+  const worker = await loadWorker();
+  const f = installPolar({
+    '/users/sleep': { body: { nights: [{ date: '2026-12-24', deepSleepSecs: 4500 }] } },
+    '/users/nightly-recharge': { status: 403 },
+    '/users/cardio-load': { status: 204 },
+  });
+  try {
+    const d = await (await worker.fetch(polarReq('sync'), polarEnv(polarKV(LINKED)))).json();
+    assert.deepStrictEqual(d.nights, []);
+    assert.deepStrictEqual(d.warnings, [
+      { source: 'nightly-recharge', problem: 'http 403' },
+      { source: 'sleep', problem: 'fields', fields: ['date', 'deepSleepSecs'] },
+    ].sort((a, b) => (a.source === 'sleep' ? -1 : 1)));
+  } finally { f.restore(); }
+});
+
+test('Polar: a revoked token drops the link so the app asks to reconnect', async () => {
+  const worker = await loadWorker();
+  const kv = polarKV(LINKED);
+  const f = installPolar({ '/users/sleep': { status: 401 }, '/users/nightly-recharge': { status: 401 }, '/users/cardio-load': { status: 401 } });
+  try {
+    const res = await worker.fetch(polarReq('sync'), polarEnv(kv));
+    assert.strictEqual(res.status, 409);
+    assert.strictEqual((await res.json()).error, 'not_connected');
+    assert.ok(!kv.store.has('polar:uid-1'));
+  } finally { f.restore(); }
+});

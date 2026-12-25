@@ -5,6 +5,8 @@
 //      แล้วจำกัดโควตา AI ต่อคนต่อวัน (KV)
 //   2. POST /  (มี header x-target-url) — passthrough เดิมสำหรับ Google Sheets
 //      webhook (จำกัดปลายทางเฉพาะ script.google.com)
+//   3. /polar/*  — เชื่อม Polar AccessLink (การนอน, HRV, Cardio Load) เฉพาะบัญชีเจ้าของ
+//      token ของ Polar อยู่ใน KV ฝั่ง server เท่านั้น ไม่เคยส่งไปที่แอป
 //
 // ── ต้องตั้งค่าใน Cloudflare Dashboard (ดู SETUP_AUTH.md) ──
 // Variables & Secrets:
@@ -15,7 +17,12 @@
 //   ALLOWED_ORIGIN       (text)    origin ของเว็บ เช่น "https://nattapatkatun-cmd.github.io" (ไม่ตั้ง = *)
 //   QUOTA_TZ_OFFSET_HOURS (text)   timezone offset ของผู้ใช้ สำหรับให้ "วัน" ของโควตาตรงกับ
 //                                  วันของแอป (localDateStr ตัดวันที่ตี 4) ไม่ตั้ง = 7 (ไทย)
+//   POLAR_CLIENT_ID      (text)    จาก admin.polaraccesslink.com (ไม่ตั้ง = ปิดฟีเจอร์ Polar)
+//   POLAR_CLIENT_SECRET  (secret)  จาก admin.polaraccesslink.com
+//   POLAR_OWNER_EMAIL    (text)    อีเมลบัญชี Kindee ที่ใช้ Polar ได้ (บัญชีเดียว)
+//   POLAR_REDIRECT_URL   (text)    ต้องตรงกับที่ลงทะเบียนกับ Polar ทุกตัวอักษร (ไม่ตั้ง = หน้าแอป)
 // KV Namespace binding:
+//   POLAR  → namespace แยกสำหรับ token ของ Polar
 //   QUOTA  → ผูกกับ namespace ที่สร้างไว้ (เก็บตัวนับโควตารายวัน)
 
 // Override ได้ด้วย env var GEMINI_MODEL ใน Cloudflare Dashboard (Variables)
@@ -33,7 +40,7 @@ const GEMINI_BUDGET_MS = 60000;
 const FIREBASE_PROJECT_ID = 'kindee-f0cc1';
 // bump ทุกครั้งที่แก้ไฟล์นี้ — เปิด https://kindee.ojo0308.workers.dev/health
 // ในเบราว์เซอร์แล้วเทียบเลขนี้ เพื่อเช็คว่าโค้ดบน Cloudflare ตรงกับ repo หรือยัง
-const WORKER_VERSION = '2026-12-14.2';
+const WORKER_VERSION = '2026-12-25.1';
 
 export default {
   async fetch(request, env) {
@@ -55,6 +62,7 @@ export default {
           gemini: !!env.GEMINI_KEYS,
           firebase: !!env.FIREBASE_WEB_API_KEY,
           quotaKV: !!env.QUOTA,
+          polar: polarConfigured(env),
           model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
           allowedOrigin: env.ALLOWED_ORIGIN || '*',
         },
@@ -64,6 +72,7 @@ export default {
     }
 
     if (url.pathname === '/gemini' && request.method === 'POST') return handleGemini(request, env, cors);
+    if (url.pathname.startsWith('/polar/') && request.method === 'POST') return handlePolar(url.pathname, request, env, cors);
 
     // ── Legacy passthrough: Google Apps Script webhook ──
     // POST = ส่งข้อมูล, GET = ping ทดสอบการเชื่อมต่อ (testSync ในแอปใช้ GET)
@@ -270,6 +279,220 @@ function withDefaultThinking(bodyText, model) {
   if (cfg && cfg.thinkingConfig) return bodyText;
   obj.generationConfig = Object.assign({}, cfg || {}, { thinkingConfig: { thinkingLevel: 'low' } });
   return JSON.stringify(obj);
+}
+
+// ── Polar AccessLink v3 ──────────────────────────────────────────
+const POLAR_AUTH_URL = 'https://flow.polar.com/oauth2/authorization';
+const POLAR_TOKEN_URL = 'https://polarremote.com/v2/oauth2/token';
+const POLAR_API = 'https://www.polaraccesslink.com/v3';
+const POLAR_DEFAULT_REDIRECT = 'https://nattapatkatun-cmd.github.io/Kindee/';
+const POLAR_TIMEOUT_MS = 20000;
+
+function polarConfigured(env) {
+  return !!(env.POLAR_CLIENT_ID && env.POLAR_CLIENT_SECRET && env.POLAR_OWNER_EMAIL && env.POLAR);
+}
+
+async function handlePolar(path, request, env, cors) {
+  const authHeader = request.headers.get('Authorization') || '';
+  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const user = idToken ? await verifyFirebaseToken(idToken, env) : null;
+  if (!user) return json({ error: 'auth', message: 'session หมดอายุ — ลอง login ใหม่' }, 401, cors);
+
+  const isOwner = polarConfigured(env) && user.emailVerified &&
+    user.email.toLowerCase() === String(env.POLAR_OWNER_EMAIL).trim().toLowerCase();
+  // Everyone else just sees the feature as absent.
+  if (path === '/polar/status' && !isOwner) return json({ available: false, connected: false }, 200, cors);
+  if (!isOwner) return json({ error: 'not_allowed', message: 'บัญชีนี้ไม่ได้เปิดใช้ Polar' }, 403, cors);
+
+  const linkKey = `polar:${user.uid}`;
+  const link = JSON.parse((await env.POLAR.get(linkKey)) || 'null');
+
+  try {
+    if (path === '/polar/status') return json({ available: true, connected: !!link }, 200, cors);
+
+    if (path === '/polar/connect') {
+      // The state is tied to this uid and checked again in /polar/exchange, which also needs
+      // the same signed-in account, so a link made by someone else cannot attach here.
+      const state = 'polar-' + crypto.randomUUID();
+      await env.POLAR.put(`state:${state}`, user.uid, { expirationTtl: 900 });
+      const q = new URLSearchParams({
+        response_type: 'code',
+        client_id: env.POLAR_CLIENT_ID,
+        redirect_uri: env.POLAR_REDIRECT_URL || POLAR_DEFAULT_REDIRECT,
+        scope: 'accesslink.read_all',
+        state,
+      });
+      return json({ url: `${POLAR_AUTH_URL}?${q}` }, 200, cors);
+    }
+
+    if (path === '/polar/exchange') {
+      const { code, state } = await request.json().catch(() => ({}));
+      const stateUid = state ? await env.POLAR.get(`state:${state}`) : null;
+      if (!code || stateUid !== user.uid) {
+        return json({ error: 'state', message: 'ลิงก์เชื่อมต่อหมดอายุ — กดเชื่อมต่อ Polar ใหม่' }, 400, cors);
+      }
+      await env.POLAR.delete(`state:${state}`); // single use
+      return await polarExchange(code, user, linkKey, env, cors);
+    }
+
+    if (path === '/polar/disconnect') {
+      if (link) {
+        // Forget the token first: the app must be disconnected even if Polar is down.
+        await env.POLAR.delete(linkKey);
+        if (link.polarUserId) {
+          await polarFetch(`${POLAR_API}/users/${encodeURIComponent(link.polarUserId)}`, {
+            method: 'DELETE', headers: { Authorization: `Bearer ${link.token}` },
+          }).catch(() => {});
+        }
+      }
+      return json({ ok: true, connected: false }, 200, cors);
+    }
+
+    if (path === '/polar/sync') {
+      if (!link) return json({ error: 'not_connected', message: 'ยังไม่ได้เชื่อมต่อ Polar' }, 409, cors);
+      return await polarSync(link, linkKey, env, cors);
+    }
+  } catch (e) {
+    console.log(JSON.stringify({ evt: 'polar', path, outcome: 'exception', name: e && e.name }));
+    return json({ error: 'polar_unreachable', message: 'เชื่อมต่อ Polar ไม่ได้ชั่วคราว — ลองใหม่อีกครั้ง' }, 502, cors);
+  }
+  return json({ error: 'not found' }, 404, cors);
+}
+
+function polarFetch(url, opts) {
+  return fetch(url, { ...opts, signal: AbortSignal.timeout(POLAR_TIMEOUT_MS) });
+}
+
+async function polarExchange(code, user, linkKey, env, cors) {
+  const tokenResp = await polarFetch(POLAR_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Basic ' + btoa(`${env.POLAR_CLIENT_ID}:${env.POLAR_CLIENT_SECRET}`),
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+    },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: env.POLAR_REDIRECT_URL || POLAR_DEFAULT_REDIRECT,
+    }).toString(),
+  });
+  const token = await tokenResp.json().catch(() => null);
+  if (!tokenResp.ok || !token || !token.access_token) {
+    console.log(JSON.stringify({ evt: 'polar', step: 'token', status: tokenResp.status, error: (token && token.error) || null }));
+    return json({ error: 'polar_token', message: `Polar ไม่ออก token ให้ (HTTP ${tokenResp.status}) — ตรวจ Client ID/Secret และ Redirect URL` }, 502, cors);
+  }
+  // AccessLink serves no data until the user is registered to this client. 409 = already is.
+  const reg = await polarFetch(`${POLAR_API}/users`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ 'member-id': user.uid }),
+  });
+  if (!reg.ok && reg.status !== 409) {
+    console.log(JSON.stringify({ evt: 'polar', step: 'register', status: reg.status }));
+    return json({ error: 'polar_register', message: `ลงทะเบียนกับ Polar ไม่สำเร็จ (HTTP ${reg.status})` }, 502, cors);
+  }
+  await env.POLAR.put(linkKey, JSON.stringify({ token: token.access_token, polarUserId: token.x_user_id || null }));
+  return json({ ok: true, connected: true }, 200, cors);
+}
+
+async function polarSync(link, linkKey, env, cors) {
+  const get = async (path) => {
+    const r = await polarFetch(POLAR_API + path, { headers: { Authorization: `Bearer ${link.token}`, Accept: 'application/json' } });
+    return { status: r.status, body: r.status === 200 ? await r.json().catch(() => undefined) : null };
+  };
+  const [sleepRes, rechargeRes, loadRes] = await Promise.all([
+    get('/users/sleep'), get('/users/nightly-recharge'), get('/users/cardio-load'),
+  ]);
+  if ([sleepRes, rechargeRes, loadRes].some((r) => r.status === 401)) {
+    await env.POLAR.delete(linkKey);
+    return json({ error: 'not_connected', message: 'Polar ยกเลิกสิทธิ์แล้ว — เชื่อมต่อใหม่อีกครั้ง' }, 409, cors);
+  }
+  const { nights, warnings } = polarNights(sleepRes, rechargeRes, loadRes);
+  console.log(JSON.stringify({ evt: 'polar', step: 'sync', nights: nights.length, warnings }));
+  return json({ nights, warnings }, 200, cors);
+}
+
+// Merge the three AccessLink lists into one row per night, in Kindee's sleep-log units.
+// Anything not in the expected shape is dropped and reported by field NAME (never value), so
+// a change on Polar's side shows up as a warning rather than as a wrong number in the log.
+function polarNights(sleepRes, rechargeRes, loadRes) {
+  const warnings = [];
+  const list = (source, res, key) => {
+    if (res.status === 204) return [];
+    if (res.status !== 200) { warnings.push({ source, problem: 'http ' + res.status }); return []; }
+    const rows = Array.isArray(res.body) ? res.body : res.body && res.body[key];
+    if (Array.isArray(rows)) return rows.filter((x) => x && typeof x === 'object');
+    warnings.push({ source, problem: 'shape', fields: Object.keys(res.body || {}).slice(0, 20) });
+    return [];
+  };
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const inRange = (v, lo, hi) => (num(v) !== null && v >= lo && v <= hi ? v : null);
+  const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+  const byDate = {};
+  const row = (date) => (byDate[date] = byDate[date] || { date });
+  const used = (source, rows, count) => {
+    if (rows.length && !count) warnings.push({ source, problem: 'fields', fields: Object.keys(rows[0]).slice(0, 30) });
+  };
+
+  const sleeps = list('sleep', sleepRes, 'nights');
+  const wakeDateOf = {};
+  let n = 0;
+  sleeps.forEach((s) => {
+    const start = Date.parse(s.sleep_start_time), end = Date.parse(s.sleep_end_time);
+    const light = num(s.light_sleep), deep = num(s.deep_sleep), rem = num(s.rem_sleep);
+    if (!(end > start) || light === null || deep === null || rem === null) return;
+    const bedMin = (end - start) / 60000;
+    const asleepMin = (light + deep + rem + (num(s.unrecognized_sleep_stage) || 0)) / 60;
+    // Stages are seconds; more sleep than time in bed means they are not what we think.
+    if (asleepMin < 60 || asleepMin > 14 * 60 || asleepMin > bedMin + 1) return;
+    // A Kindee record is dated by the morning it ended. The timestamps carry the wearer's own
+    // offset, so the clock time is read from the text, not converted to the Worker's zone.
+    const date = String(s.sleep_end_time).slice(0, 10);
+    if (isDate(s.date)) wakeDateOf[s.date] = date;
+    const hours = Math.round((asleepMin / 60) * 100) / 100;
+    if (byDate[date] && byDate[date].hours >= hours) return;
+    Object.assign(row(date), {
+      hours,
+      timeInBed: Math.max(hours, Math.round((bedMin / 60) * 100) / 100),
+      deepSleep: Math.floor(deep / 60),
+      remSleep: Math.floor(rem / 60),
+      bedtime: String(s.sleep_start_time).slice(11, 16),
+      wakeTime: String(s.sleep_end_time).slice(11, 16),
+    });
+    n++;
+  });
+  used('sleep', sleeps, n);
+
+  const recharges = list('nightly-recharge', rechargeRes, 'recharges');
+  n = 0;
+  recharges.forEach((x) => {
+    if (!isDate(x.date)) return;
+    const hrv = inRange(x.heart_rate_variability_avg, 10, 200);
+    const resp = inRange(x.breathing_rate_avg, 5, 40);
+    // An average over the first hours of sleep, NOT a resting heart rate: kept as its own
+    // field so it never reaches the RHR-based scoring.
+    const nightHR = inRange(x.heart_rate_avg, 25, 150);
+    if (hrv === null && resp === null && nightHR === null) return;
+    const out = row(wakeDateOf[x.date] || x.date);
+    if (hrv !== null) out.hrv = Math.round(hrv);
+    if (resp !== null) out.respRate = Math.round(resp * 10) / 10;
+    if (nightHR !== null) out.nightHR = Math.round(nightHR);
+    n++;
+  });
+  used('nightly-recharge', recharges, n);
+
+  const loads = list('cardio-load', loadRes, 'cardio_loads');
+  n = 0;
+  loads.forEach((x) => {
+    if (!isDate(x.date) || num(x.strain) === null || num(x.tolerance) === null) return;
+    n++; // recognised, even when Polar has no tolerance yet (new device) and sends 0
+    if (x.strain <= 0 || x.tolerance <= 0) return;
+    Object.assign(row(x.date), { polarStrain: Math.round(x.strain), polarTolerance: Math.round(x.tolerance) });
+  });
+  used('cardio-load', loads, n);
+
+  return { nights: Object.values(byDate).sort((a, b) => (a.date < b.date ? -1 : 1)), warnings };
 }
 
 function json(obj, status, cors) {
