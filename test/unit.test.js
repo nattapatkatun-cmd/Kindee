@@ -1718,3 +1718,16 @@ test('daily check-in compares the latest night with the 30 days before it', () =
   assert.strictEqual(computeDailyCheckin(log.slice(-4), '2026-12-18', () => 1).metrics[0].avg, null, 'under 5 nights there is no baseline');
   assert.strictEqual(computeDailyCheckin([], '2026-12-18', () => 1), null);
 });
+
+test('Polar steps fill empty days and refresh their own, never a typed count', () => {
+  const { mergePolarSteps } = load(['mergePolarSteps']);
+  const days = [{ date: '2026-12-23', steps: 9000 }, { date: '2026-12-24', steps: 500 }, { date: '2026-12-26', steps: 1 }];
+  const first = mergePolarSteps({ '2026-12-23': 7000 }, {}, days, '2026-12-25');
+  assert.strictEqual(first.steps['2026-12-23'], 7000, 'typed');
+  assert.strictEqual(first.steps['2026-12-24'], 500);
+  assert.ok(!first.steps['2026-12-26'], 'no future dates');
+  const later = [{ date: '2026-12-24', steps: 8000 }];
+  assert.strictEqual(mergePolarSteps(first.steps, first.auto, later, '2026-12-25').steps['2026-12-24'], 8000);
+  const edited = Object.assign({}, first.steps, { '2026-12-24': 600 });
+  assert.strictEqual(mergePolarSteps(edited, first.auto, later, '2026-12-25').dates.length, 0);
+});

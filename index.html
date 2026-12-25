@@ -2928,7 +2928,8 @@ function loadRemoteData() {
     window.FB.loadSetting('goalsHistory', null).catch(function(){ return null; }),
     window.FB.loadSetting('workoutPlan', null).catch(function(){ return null; }),
     window.FB.loadSetting('dietBreak', null).catch(function(){ return null; }),
-    window.FB.loadSetting('customExDeleted', null).catch(function(){ return null; })
+    window.FB.loadSetting('customExDeleted', null).catch(function(){ return null; }),
+    window.FB.loadSetting('stepsPolar', null).catch(function(){ return null; })
   ]).then(function(r){
     // Goals, weight log, Fitness Target and body comp arriving from another device change
     // what the date-keyed analysis caches were built from, exactly like editing them here.
@@ -2992,6 +2993,8 @@ function loadRemoteData() {
     // may hold a just-typed value), then push the merge back so days logged
     // while offline reach Firestore too.
     mergeDateMapSetting('gd_steps', r[11], 'steps');
+    // Which step values Polar wrote, so another device can tell them from typed ones.
+    mergeDateMapSetting('gd_steps_polar', r[26], 'stepsPolar');
     mergeDateMapSetting('gd_water_log', r[12], 'waterLog');
     // Custom exercises: merge by id, local wins.
     var localEx = safeJSON('gd_custom_ex', []);
@@ -14883,6 +14886,33 @@ function applyPolarNights(nights) {
   return count;
 }
 
+// Same rule as the sleep log, for the {date: steps} map: a typed count wins. A date is
+// Polar's while it is empty or still equals what Polar last wrote (gd_steps_polar).
+function mergePolarSteps(stored, auto, days, today) {
+  var steps = Object.assign({}, stored), marks = Object.assign({}, auto), dates = [];
+  (days || []).forEach(function(d){
+    if (!d || !d.date || d.date > today || !(d.steps > 0)) return;
+    var cur = steps[d.date];
+    if (cur && cur !== marks[d.date]) return;
+    if (cur === d.steps) return;
+    steps[d.date] = d.steps; marks[d.date] = d.steps; dates.push(d.date);
+  });
+  return { steps: steps, auto: marks, dates: dates };
+}
+
+function applyPolarSteps(days) {
+  var r = mergePolarSteps(safeJSON('gd_steps', {}), safeJSON('gd_steps_polar', {}), days, localDateStr());
+  if (!r.dates.length) return 0;
+  localStorage.setItem('gd_steps', JSON.stringify(r.steps));
+  localStorage.setItem('gd_steps_polar', JSON.stringify(r.auto));
+  r.dates.forEach(function(date){ markSyncDirty('gd_steps', date); markSyncDirty('gd_steps_polar', date); });
+  pushDateMapSetting('gd_steps', 'steps');
+  pushDateMapSetting('gd_steps_polar', 'stepsPolar');
+  updateFitnessUI();
+  render();
+  return r.dates.length;
+}
+
 // Never refill the form under someone who is typing in it.
 function _sleepFormIsBlank() {
   return ['sleep-tib-h','sleep-tib-m','sleep-hours','sleep-minutes','sleep-deep-h','sleep-deep-m',
@@ -14895,11 +14925,15 @@ function _sleepFormIsBlank() {
 function polarCall(path, body) {
   if (!AI_PROXY_URL || !window.AUTH_USER) return Promise.reject(new Error('ต้องเข้าสู่ระบบก่อน'));
   return window.AUTH_USER.getIdToken().then(function(token){
+    // Without a limit a dropped connection leaves the button on "working" for good.
+    var controller = new AbortController();
+    var timer = setTimeout(function(){ controller.abort(); }, 60000);
     return fetch(AI_PROXY_URL + '/polar/' + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      signal: controller.signal,
       body: JSON.stringify(body || {})
-    });
+    }).finally(function(){ clearTimeout(timer); });
   }).then(function(resp){
     return resp.json().then(function(data){
       if (resp.ok) return data;
@@ -14916,10 +14950,10 @@ function renderPolarCard(available) {
   if (available != null) card.style.display = available ? '' : 'none';
   var last = parseInt(localStorage.getItem('gd_polar_last_sync'), 10);
   document.getElementById('polar-status-text').textContent = !_polar.connected
-    ? 'ดึงการนอน, HRV และ Cardio Load จาก Polar Flow อัตโนมัติ'
+    ? 'ดึงการนอน, HRV, Cardio Load และก้าวเดิน จาก Polar Flow อัตโนมัติ'
     : 'เชื่อมต่อแล้ว' + (last ? ' · sync ล่าสุด ' + new Date(last).toLocaleString('th-TH', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }) : '') + ' · ค่าที่กรอกเองจะไม่ถูกทับ';
   var btn = document.getElementById('polar-main-btn');
-  btn.textContent = _polar.busy ? 'กำลังทำงาน...' : _polar.connected ? 'Sync' : 'เชื่อมต่อ';
+  btn.textContent = _polar.busy ? 'กำลังทำงาน...' : _polar.connected ? 'Sync เลย' : 'เชื่อมต่อ';
   btn.disabled = _polar.busy;
   document.getElementById('polar-disconnect-btn').style.display = _polar.connected ? '' : 'none';
 }
@@ -14945,10 +14979,24 @@ function initPolar() {
   return polarCall('status').then(function(st){
     _polar.connected = !!st.connected;
     renderPolarCard(!!st.available);
-    var last = parseInt(localStorage.getItem('gd_polar_last_sync'), 10) || 0;
-    if (st.connected && Date.now() - last > POLAR_SYNC_MIN_GAP_MS) return syncPolar(false);
+    return syncPolarIfDue();
   }).catch(function(){ /* offline, or a Worker without /polar yet: the card stays hidden */ });
 }
+
+function syncPolarIfDue() {
+  var last = parseInt(localStorage.getItem('gd_polar_last_sync'), 10) || 0;
+  if (_polar.connected && Date.now() - last > POLAR_SYNC_MIN_GAP_MS) return syncPolar(false);
+}
+
+// A phone keeps the app in memory for days, so "on open" alone never fires again: sync when
+// it comes back to the foreground too.
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState === 'visible') syncPolarIfDue();
+});
+// Coming back with the Back button restores the page as it was left, mid-"working".
+window.addEventListener('pageshow', function(e){
+  if (e.persisted && _polar.busy) _polarBusy(false);
+});
 
 function onPolarMainBtn() {
   if (_polar.busy) return;
@@ -14964,6 +15012,7 @@ function syncPolar(announce) {
   return polarCall('sync').then(function(d){
     var refill = _sleepFormIsBlank();
     var count = applyPolarNights(d.nights);
+    var stepDays = applyPolarSteps(d.steps);
     localStorage.setItem('gd_polar_last_sync', String(Date.now()));
     var dateEl = document.getElementById('sleep-date');
     if (count && refill && (!dateEl || !dateEl.value || dateEl.value === localDateStr())) loadSleepUI();
@@ -14973,7 +15022,10 @@ function syncPolar(announce) {
     });
     warnEl.style.display = warns.length ? '' : 'none';
     warnEl.textContent = warns.length ? 'อ่านข้อมูลบางส่วนจาก Polar ไม่ได้: ' + warns.join(' · ') : '';
-    if (announce) showToast(count ? 'Sync Polar แล้ว อัปเดต ' + count + ' คืน' : 'Sync Polar แล้ว ไม่มีข้อมูลใหม่', 'success');
+    var done = [];
+    if (count) done.push(count + ' คืน');
+    if (stepDays) done.push('ก้าวเดิน ' + stepDays + ' วัน');
+    if (announce) showToast(done.length ? 'Sync Polar แล้ว อัปเดต ' + done.join(', ') : 'Sync Polar แล้ว ไม่มีข้อมูลใหม่', 'success');
   }).catch(function(e){
     if (e.code === 'not_connected') _polar.connected = false;
     if (announce) showToast('Sync Polar ไม่สำเร็จ: ' + e.message, 'error');
