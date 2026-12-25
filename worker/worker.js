@@ -5,7 +5,7 @@
 //      แล้วจำกัดโควตา AI ต่อคนต่อวัน (KV)
 //   2. POST /  (มี header x-target-url) — passthrough เดิมสำหรับ Google Sheets
 //      webhook (จำกัดปลายทางเฉพาะ script.google.com)
-//   3. /polar/*  — เชื่อม Polar AccessLink (การนอน, HRV, Cardio Load) เฉพาะบัญชีเจ้าของ
+//   3. /polar/*  — เชื่อม Polar AccessLink (การนอน, HRV, Cardio Load, ก้าวเดิน) เฉพาะบัญชีเจ้าของ
 //      token ของ Polar อยู่ใน KV ฝั่ง server เท่านั้น ไม่เคยส่งไปที่แอป
 //
 // ── ต้องตั้งค่าใน Cloudflare Dashboard (ดู SETUP_AUTH.md) ──
@@ -40,7 +40,7 @@ const GEMINI_BUDGET_MS = 60000;
 const FIREBASE_PROJECT_ID = 'kindee-f0cc1';
 // bump ทุกครั้งที่แก้ไฟล์นี้ — เปิด https://kindee.ojo0308.workers.dev/health
 // ในเบราว์เซอร์แล้วเทียบเลขนี้ เพื่อเช็คว่าโค้ดบน Cloudflare ตรงกับ repo หรือยัง
-const WORKER_VERSION = '2026-12-25.1';
+const WORKER_VERSION = '2026-12-25.2';
 
 export default {
   async fetch(request, env) {
@@ -401,16 +401,37 @@ async function polarSync(link, linkKey, env, cors) {
     const r = await polarFetch(POLAR_API + path, { headers: { Authorization: `Bearer ${link.token}`, Accept: 'application/json' } });
     return { status: r.status, body: r.status === 200 ? await r.json().catch(() => undefined) : null };
   };
-  const [sleepRes, rechargeRes, loadRes] = await Promise.all([
-    get('/users/sleep'), get('/users/nightly-recharge'), get('/users/cardio-load'),
+  const [sleepRes, rechargeRes, loadRes, activityRes] = await Promise.all([
+    get('/users/sleep'), get('/users/nightly-recharge'), get('/users/cardio-load'), get('/users/activities'),
   ]);
-  if ([sleepRes, rechargeRes, loadRes].some((r) => r.status === 401)) {
+  if ([sleepRes, rechargeRes, loadRes, activityRes].some((r) => r.status === 401)) {
     await env.POLAR.delete(linkKey);
     return json({ error: 'not_connected', message: 'Polar ยกเลิกสิทธิ์แล้ว — เชื่อมต่อใหม่อีกครั้ง' }, 409, cors);
   }
   const { nights, warnings } = polarNights(sleepRes, rechargeRes, loadRes);
-  console.log(JSON.stringify({ evt: 'polar', step: 'sync', nights: nights.length, warnings }));
-  return json({ nights, warnings }, 200, cors);
+  const steps = polarSteps(activityRes, warnings);
+  console.log(JSON.stringify({ evt: 'polar', step: 'sync', nights: nights.length, stepDays: steps.length, warnings }));
+  return json({ nights, steps, warnings }, 200, cors);
+}
+
+// Daily step totals, one per calendar date (the largest, should Polar split a day).
+function polarSteps(res, warnings) {
+  if (res.status === 204) return [];
+  if (res.status !== 200 || !Array.isArray(res.body)) {
+    warnings.push({ source: 'activity', problem: res.status !== 200 ? 'http ' + res.status : 'shape' });
+    return [];
+  }
+  const byDate = {};
+  res.body.forEach((x) => {
+    const date = String((x && x.start_time) || '').slice(0, 10);
+    const n = x && x.steps;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(n) || n <= 0 || n > 100000) return;
+    byDate[date] = Math.max(byDate[date] || 0, n);
+  });
+  if (res.body.length && !Object.keys(byDate).length) {
+    warnings.push({ source: 'activity', problem: 'fields', fields: Object.keys(res.body[0] || {}).slice(0, 30) });
+  }
+  return Object.keys(byDate).sort().map((date) => ({ date, steps: byDate[date] }));
 }
 
 // Merge the three AccessLink lists into one row per night, in Kindee's sleep-log units.
