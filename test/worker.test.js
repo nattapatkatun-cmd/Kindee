@@ -338,6 +338,7 @@ test('Polar: sync merges the three sources into one night dated by the wake morn
   const f = installPolar({
     '/users/sleep': { body: { nights: [NIGHT] } },
     '/users/nightly-recharge': { body: { recharges: [{ date: '2026-12-24', heart_rate_avg: 52, heart_rate_variability_avg: 48, breathing_rate_avg: 14.26 }] } },
+    '/exercises': { body: [{ id: '2AC312F', start_time: '2026-12-24T18:00:00', duration: 'PT1H5M30S', calories: 320, heart_rate: { average: 118 }, sport: 'OTHER', detailed_sport_info: 'STRENGTH_TRAINING' }, { id: 'x', start_time: 'bad', duration: 'PT1H' }] },
     '/users/activities': { body: [{ start_time: '2026-12-24T00:00:00', steps: 8823 }, { start_time: '2026-12-24T12:00:00', steps: 100 }, { start_time: '2026-12-23T00:00:00', steps: 0 }] },
     '/users/cardio-load': { body: [{ date: '2026-12-24', strain: 57.6, tolerance: 46.2 }, { date: '2026-12-23', strain: 0, tolerance: 0 }] },
   });
@@ -345,6 +346,7 @@ test('Polar: sync merges the three sources into one night dated by the wake morn
     const d = await (await worker.fetch(polarReq('sync'), polarEnv(polarKV(LINKED)))).json();
     assert.deepStrictEqual(d.warnings, []);
     assert.deepStrictEqual(d.steps, [{ date: '2026-12-24', steps: 8823 }]);
+    assert.deepStrictEqual(d.exercises, [{ id: '2AC312F', start: '2026-12-24T18:00:00', min: 66, kcal: 320, avgHr: 118, sport: 'OTHER', detail: 'STRENGTH_TRAINING' }]);
     assert.deepStrictEqual(d.nights, [{
       date: '2026-12-24', hours: 6.75, timeInBed: 7.5, deepSleep: 75, remSleep: 90, bedtime: '23:40', wakeTime: '07:10',
       hrv: 48, respRate: 14.3, nightHR: 52, polarStrain: 58, polarTolerance: 46,
@@ -359,6 +361,7 @@ test('Polar: an unexpected response is reported by field name and writes nothing
     '/users/nightly-recharge': { status: 403 },
     '/users/cardio-load': { status: 204 },
     '/users/activities': { status: 204 },
+    '/exercises': { status: 204 },
   });
   try {
     const d = await (await worker.fetch(polarReq('sync'), polarEnv(polarKV(LINKED)))).json();
@@ -373,7 +376,7 @@ test('Polar: an unexpected response is reported by field name and writes nothing
 test('Polar: a revoked token drops the link so the app asks to reconnect', async () => {
   const worker = await loadWorker();
   const kv = polarKV(LINKED);
-  const f = installPolar({ '/users/sleep': { status: 401 }, '/users/nightly-recharge': { status: 401 }, '/users/cardio-load': { status: 401 }, '/users/activities': { status: 401 } });
+  const f = installPolar({ '/users/sleep': { status: 401 }, '/users/nightly-recharge': { status: 401 }, '/users/cardio-load': { status: 401 }, '/users/activities': { status: 401 }, '/exercises': { status: 401 } });
   try {
     const res = await worker.fetch(polarReq('sync'), polarEnv(kv));
     assert.strictEqual(res.status, 409);

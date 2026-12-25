@@ -1086,3 +1086,31 @@ test('a Polar sync updates the log, today and the check-in, and a manual save ke
   await noErrors(page, 'Polar sync');
   await page.close();
 });
+
+test('a weight session saved without a time is completed by the Polar sync', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(() => {
+    window.FB_OK = false; window.FB = null;
+    localStorage.setItem('gd_polar_connected', '1');
+    showPage('fitness');
+    selectPreset('ยกเวท', '🏋️', 3.5);
+    document.getElementById('strength-picker-section').style.display = 'block';
+    ST.sessionExercises = [{ exerciseId: 'bench', e1RM: 80 }];
+    document.getElementById('ft-min').value = '';
+    document.getElementById('ft-cal-burn').value = '';
+    const before = FT.workouts.length;
+    addWorkout();
+    const saved = FT.workouts[FT.workouts.length - 1];
+    const out = { added: FT.workouts.length - before, pending: saved.polar_pending, list: document.getElementById('page-fitness').textContent.includes('รอข้อมูลจาก Polar') };
+    const p = (n) => String(n).padStart(2, '0');
+    const t = new Date();
+    const start = `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:${p(t.getMinutes())}:00`;
+    applyPolarExercises([{ id: 'L1', start, min: 60, kcal: 500, avgHr: 118, sport: 'OTHER', detail: 'STRENGTH_TRAINING' }]);
+    const done = FT.workouts.find((w) => w.id === saved.id);
+    out.done = [done.duration_min, done.calories_burned === calcBurnKcal(3.5, 60), done.avg_hr, !!done.polar_pending];
+    return out;
+  });
+  assert.deepStrictEqual(r, { added: 1, pending: true, list: true, done: [60, true, 118, false] });
+  await noErrors(page, 'Polar weight session');
+  await page.close();
+});

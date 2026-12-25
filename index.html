@@ -1193,6 +1193,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         </div>
         <!-- STRENGTH MODE -->
         <div id="strength-picker-section" style="display:none;margin-top:10px;">
+          <div id="ft-polar-hint" style="display:none;font-size:11px;color:var(--text3);line-height:1.6;margin-bottom:8px;">⌚ เชื่อม Polar แล้ว: เว้นเวลา แคลอรี และชีพจรได้ กดบันทึกแล้วระบบเติมให้หลัง Sync</div>
           <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:6px;">เลือกท่า</div>
           <div id="ex-session-chips" class="ex-session-chips" style="display:none;"></div>
           <div class="ex-filter-row" style="margin-bottom:8px;">
@@ -2929,7 +2930,8 @@ function loadRemoteData() {
     window.FB.loadSetting('workoutPlan', null).catch(function(){ return null; }),
     window.FB.loadSetting('dietBreak', null).catch(function(){ return null; }),
     window.FB.loadSetting('customExDeleted', null).catch(function(){ return null; }),
-    window.FB.loadSetting('stepsPolar', null).catch(function(){ return null; })
+    window.FB.loadSetting('stepsPolar', null).catch(function(){ return null; }),
+    window.FB.loadSetting('exercisesPolar', null).catch(function(){ return null; })
   ]).then(function(r){
     // Goals, weight log, Fitness Target and body comp arriving from another device change
     // what the date-keyed analysis caches were built from, exactly like editing them here.
@@ -2995,6 +2997,7 @@ function loadRemoteData() {
     mergeDateMapSetting('gd_steps', r[11], 'steps');
     // Which step values Polar wrote, so another device can tell them from typed ones.
     mergeDateMapSetting('gd_steps_polar', r[26], 'stepsPolar');
+    mergeDateMapSetting('gd_polar_seen', r[27], 'exercisesPolar');
     mergeDateMapSetting('gd_water_log', r[12], 'waterLog');
     // Custom exercises: merge by id, local wins.
     var localEx = safeJSON('gd_custom_ex', []);
@@ -9183,6 +9186,34 @@ function workoutHrBadge(w) {
   var c = hrZoneColor(z.zone);
   return ' • <span style="color:'+c+';font-weight:600;">❤️ '+w.avg_hr+' bpm · Z'+z.zone+' '+z.label+'</span>';
 }
+// A weight session saved without a duration waits for Polar; the tap is the way out if it never comes.
+function workoutMetaHtml(w) {
+  if (w.polar_pending) {
+    return '⏳ รอข้อมูลจาก Polar • ' + w.time + ' <button type="button" onclick="fillPendingWorkout(' + w.id +
+      ')" style="background:none;border:none;padding:0 4px;color:var(--accent);text-decoration:underline;cursor:pointer;font-size:inherit;">กรอกเวลาเอง</button>';
+  }
+  return w.duration_min + ' นาที • ' + w.time + workoutHrBadge(w);
+}
+function fillPendingWorkout(id) {
+  var w = FT.workouts.find(function(x){ return x.id === id; });
+  if (!w || !w.polar_pending) return;
+  var min = Math.round(+prompt('เล่นกี่นาที?'));
+  if (!(min > 0 && min <= 1440)) return;
+  w.duration_min = min;
+  w.calories_burned = calcBurnKcal(w.met, min);
+  delete w.polar_pending;
+  saveChangedWorkouts([w]);
+  updateFitnessUI();
+}
+function saveChangedWorkouts(list) {
+  localStorage.setItem('gd_workouts', JSON.stringify(FT.workouts));
+  list.forEach(function(w){
+    if (typeof clearEffectiveGoalSnapshot === 'function') clearEffectiveGoalSnapshot(w.date);
+    fbWrite('workout', 'save', w);
+    if (S.webhook) autoSyncWorkout(w);
+  });
+}
+
 // v23.19: HR no longer adjusts burn kcal (±10% factor removed — MET-only burn
 // is more consistent per app-wide principle). Avg HR is now reference-only:
 // shown as a zone badge + fed into AI prompt context (Daily Coach / Chat / Plan).
@@ -9259,8 +9290,10 @@ function addWorkout() {
   var min = +document.getElementById('ft-min').value;
   var calBurn = +document.getElementById('ft-cal-burn').value;
   if (!name) { showToast('กรุณาใส่ชื่อกิจกรรม','error'); return; }
-  if (!min || min <= 0) { showToast('กรุณาใส่เวลา (นาที)','error'); return; }
-  if (!calBurn || calBurn <= 0) { showToast('กรุณาใส่แคลที่เผา','error'); return; }
+  // With Polar connected a weight session may be saved without them: the watch timed it.
+  var pending = isStrength && !min && !calBurn && localStorage.getItem('gd_polar_connected') === '1';
+  if (!pending && (!min || min <= 0)) { showToast('กรุณาใส่เวลา (นาที)','error'); return; }
+  if (!pending && (!calBurn || calBurn <= 0)) { showToast('กรุณาใส่แคลที่เผา','error'); return; }
   var now = new Date();
   var sessionSteps = parseInt(document.getElementById('ft-session-steps').value) || 0;
   var avgHR = parseInt(document.getElementById('ft-avg-hr').value) || 0;
@@ -9269,7 +9302,7 @@ function addWorkout() {
   // different number (e.g. copied from a smartwatch), treat it as an external override —
   // net-calorie math credits the two differently (see getWorkoutBurnCredit).
   var expectedMetKcal = FT.curPreset ? calcBurnKcal(FT.curPreset.met, min) : null;
-  var calSource = (expectedMetKcal !== null && Math.abs(calBurn - expectedMetKcal) <= 1) ? 'met' : 'override';
+  var calSource = pending || (expectedMetKcal !== null && Math.abs(calBurn - expectedMetKcal) <= 1) ? 'met' : 'override';
   var w = {
     id: Date.now(),
     date: readLogDate('workout-date'),
@@ -9288,13 +9321,16 @@ function addWorkout() {
   if (isStrength) {
     w.exercises = ST.sessionExercises.map(function(e){ return {exerciseId:e.exerciseId, e1RM:e.e1RM}; });
   }
+  if (pending) w.polar_pending = true;
   FT.workouts.push(w);
   localStorage.setItem('gd_workouts', JSON.stringify(FT.workouts));
   // Logging a workout on a day the plan called a rest day makes it a training day, which
   // changes that day's effective goal — drop the frozen snapshot so it re-derives.
   if (typeof clearEffectiveGoalSnapshot === 'function') clearEffectiveGoalSnapshot(w.date);
   fbWrite('workout', 'save', w);
-  if (S.webhook) autoSyncWorkout(w);
+  if (S.webhook && !pending) autoSyncWorkout(w);
+  // The session may already have arrived from Polar before the sets were saved.
+  applyPolarExercises(safeJSON('gd_polar_exercises', []));
   var savedDate = w.date;
   var isBackdated = (savedDate !== localDateStr());
   document.getElementById('ft-name').value = '';
@@ -9320,6 +9356,7 @@ function addWorkout() {
   if (listDateEl) listDateEl.value = savedDate;
   updateFitnessUI();
   syncStepsInputToListDate();
+  if (w.polar_pending) { showToast('บันทึกท่าแล้ว ⏳ จบ session บน Polar แล้ว Sync เพื่อเติมเวลาและแคลอรี', 'success'); return; }
   showToast(
     isBackdated
       ? ('บันทึก workout ย้อนหลังสำเร็จ 🔥 → วันที่ ' + savedDate)
@@ -9542,8 +9579,8 @@ function updateFitnessUI() {
       return '<div class="workout-item">'+
         '<div class="workout-icon">'+w.icon+'</div>'+
         '<div class="workout-info"><div class="workout-name">'+escapeHTML(w.name)+'</div>'+
-        '<div class="workout-meta">'+w.duration_min+' นาที • '+w.time+workoutHrBadge(w)+'</div></div>'+
-        '<div class="workout-cal">'+w.calories_burned+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div>'+
+        '<div class="workout-meta">'+workoutMetaHtml(w)+'</div></div>'+
+        '<div class="workout-cal">'+(w.polar_pending ? '—' : w.calories_burned)+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div>'+
         '<button class="workout-del" onclick="delWorkout('+w.id+')">🗑️</button></div>';
     }).join('');
   }
@@ -9592,8 +9629,8 @@ function renderWorkoutHistory() {
       return '<div class="workout-item">'+
         '<div class="workout-icon">'+w.icon+'</div>'+
         '<div class="workout-info"><div class="workout-name">'+escapeHTML(w.name)+'</div>'+
-        '<div class="workout-meta">'+w.duration_min+' นาที • '+w.time+workoutHrBadge(w)+'</div></div>'+
-        '<div class="workout-cal">'+w.calories_burned+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div>'+
+        '<div class="workout-meta">'+workoutMetaHtml(w)+'</div></div>'+
+        '<div class="workout-cal">'+(w.polar_pending ? '—' : w.calories_burned)+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div>'+
         '<button class="workout-del" onclick="delWorkout('+w.id+')">🗑️</button></div>';
     }).join('');
     return '<div style="margin-bottom:14px;">'+
@@ -14913,6 +14950,91 @@ function applyPolarSteps(days) {
   return r.dates.length;
 }
 
+var POLAR_STRENGTH_RE = /STRENGTH|WEIGHT|CORE|CIRCUIT|CROSSFIT/;
+// Polar sport → preset name (first match), so a session gets the app's icon and MET.
+var POLAR_SPORTS = [
+  [/TREADMILL.*RUN|RUN.*TREADMILL/, 'วิ่งลู่'], [/RUN|JOG/, 'วิ่งถนน'], [/WALK|HIK/, 'เดินลู่'], [/CYCL|BIK|SPINNING/, 'ปั่นจักรยาน'],
+  [/SWIM/, 'ว่ายน้ำ'], [/HIIT|INTERVAL/, 'HIIT'], [/YOGA|PILATES/, 'โยคะ'], [/BADMINTON/, 'แบดมินตัน'],
+  [/ELLIPTIC|CROSS.?TRAINER/, 'Elliptical'], [/DANC|AEROBIC/, 'เต้น']
+];
+
+// Folds Polar training sessions into the workout list. A weight session completes the one
+// waiting on it (the sets stay as typed, the time comes from the watch, kcal from the app's
+// MET formula). Anything already typed only gains heart rate. Other sessions are added with
+// Polar's kcal. `seen` ({date: "id,id"}) stops a deleted import from coming back.
+function mergePolarExercises(workouts, seen, exercises, opts) {
+  var list = workouts.map(function(w){ return Object.assign({}, w); });
+  var marks = Object.assign({}, seen), changed = [], added = 0, waiting = 0;
+  var linked = {};
+  list.forEach(function(w){ if (w.polar_id) linked[w.polar_id] = true; });
+  var clock = function(t){ var m = String(t || '').match(/(\d{1,2})[:.](\d{2})/); return m ? +m[1] * 60 + +m[2] : 0; };
+  (exercises || []).slice().sort(function(a,b){ return a.start < b.start ? -1 : 1; }).forEach(function(x){
+    var begin = new Date(x.start);
+    if (!x.id || !(x.min >= 3) || isNaN(begin.getTime())) return;
+    var date = opts.dateOf(begin);
+    if (linked[x.id] || (marks[date] || '').split(',').indexOf(x.id) !== -1) return;
+    var label = (x.detail + ' ' + x.sport).toUpperCase();
+    var strength = POLAR_STRENGTH_RE.test(label);
+    var sameDay = list.filter(function(w){ return w.date === date && !w.polar_id; });
+    var target = null;
+    if (strength) {
+      var ended = clock(x.start.slice(11, 16)) + x.min;
+      var waitingOnes = sameDay.filter(function(w){ return w.polar_pending; })
+        .sort(function(a,b){ return Math.abs(clock(a.time) - ended) - Math.abs(clock(b.time) - ended); });
+      target = waitingOnes[0] || sameDay.filter(function(w){ return w.exercises && w.exercises.length; })[0];
+      // Sets not logged yet: leave it unseen so it is picked up when they are.
+      if (!target) { waiting++; return; }
+      if (target.polar_pending) {
+        target.duration_min = x.min;
+        target.calories_burned = opts.burnFor(target.met, x.min);
+        delete target.polar_pending;
+      }
+    } else {
+      target = sameDay.filter(function(w){
+        return !(w.exercises && w.exercises.length) && Math.abs(w.duration_min - x.min) <= Math.max(10, x.min * 0.3);
+      })[0];
+    }
+    if (target) {
+      if (!(+target.avg_hr > 0)) target.avg_hr = x.avgHr;
+      target.polar_id = x.id;
+    } else {
+      var hit = POLAR_SPORTS.find(function(s){ return s[0].test(label); });
+      var preset = hit && opts.presets.find(function(p){ return p.name === hit[1]; });
+      var met = preset ? preset.met : 4.0;
+      var spm = /RUN|JOG/.test(label) ? 160 : /WALK|HIK/.test(label) ? 110 : 0;
+      var id = begin.getTime();
+      while (list.some(function(w){ return w.id === id; })) id++;
+      target = {
+        id: id, date: date, time: x.start.slice(11, 16),
+        name: preset ? preset.name : (x.detail || x.sport || 'Cardio').replace(/_/g, ' '),
+        icon: preset ? preset.icon : '🤸',
+        duration_min: x.min, calories_burned: x.kcal || opts.burnFor(met, x.min),
+        cal_source: x.kcal ? 'override' : 'met', met: met,
+        session_steps: spm * x.min, avg_hr: x.avgHr, polar_id: x.id
+      };
+      list.push(target); added++;
+    }
+    linked[x.id] = true;
+    marks[date] = marks[date] ? marks[date] + ',' + x.id : x.id;
+    changed.push(target);
+  });
+  return { workouts: list, seen: marks, changed: changed, added: added, waiting: waiting };
+}
+
+function applyPolarExercises(exercises) {
+  var r = mergePolarExercises(FT.workouts || [], safeJSON('gd_polar_seen', {}), exercises,
+    { dateOf: localDateStr, burnFor: calcBurnKcal, presets: PRESETS });
+  if (!r.changed.length) return r;
+  var newMarks = safeJSON('gd_polar_seen', {});
+  FT.workouts = r.workouts.sort(function(a,b){ return a.id - b.id; });
+  localStorage.setItem('gd_polar_seen', JSON.stringify(r.seen));
+  Object.keys(r.seen).forEach(function(d){ if (r.seen[d] !== newMarks[d]) markSyncDirty('gd_polar_seen', d); });
+  pushDateMapSetting('gd_polar_seen', 'exercisesPolar');
+  saveChangedWorkouts(r.changed);
+  updateFitnessUI();
+  return r;
+}
+
 // Never refill the form under someone who is typing in it.
 function _sleepFormIsBlank() {
   return ['sleep-tib-h','sleep-tib-m','sleep-hours','sleep-minutes','sleep-deep-h','sleep-deep-m',
@@ -14945,12 +15067,15 @@ function polarCall(path, body) {
 }
 
 function renderPolarCard(available) {
+  if (available) localStorage.setItem('gd_polar_connected', _polar.connected ? '1' : '0');
+  var hint = document.getElementById('ft-polar-hint');
+  if (hint) hint.style.display = _polar.connected ? '' : 'none';
   var card = document.getElementById('polar-card');
   if (!card) return;
   if (available != null) card.style.display = available ? '' : 'none';
   var last = parseInt(localStorage.getItem('gd_polar_last_sync'), 10);
   document.getElementById('polar-status-text').textContent = !_polar.connected
-    ? 'ดึงการนอน, HRV, Cardio Load และก้าวเดิน จาก Polar Flow อัตโนมัติ'
+    ? 'ดึงการนอน, HRV, Cardio Load, ก้าวเดิน และการออกกำลังกาย จาก Polar Flow อัตโนมัติ'
     : 'เชื่อมต่อแล้ว' + (last ? ' · sync ล่าสุด ' + new Date(last).toLocaleString('th-TH', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' }) : '') + ' · ค่าที่กรอกเองจะไม่ถูกทับ';
   var btn = document.getElementById('polar-main-btn');
   btn.textContent = _polar.busy ? 'กำลังทำงาน...' : _polar.connected ? 'Sync เลย' : 'เชื่อมต่อ';
@@ -15013,6 +15138,8 @@ function syncPolar(announce) {
     var refill = _sleepFormIsBlank();
     var count = applyPolarNights(d.nights);
     var stepDays = applyPolarSteps(d.steps);
+    localStorage.setItem('gd_polar_exercises', JSON.stringify(d.exercises || []));
+    var ex = applyPolarExercises(d.exercises);
     localStorage.setItem('gd_polar_last_sync', String(Date.now()));
     var dateEl = document.getElementById('sleep-date');
     if (count && refill && (!dateEl || !dateEl.value || dateEl.value === localDateStr())) loadSleepUI();
@@ -15025,6 +15152,8 @@ function syncPolar(announce) {
     var done = [];
     if (count) done.push(count + ' คืน');
     if (stepDays) done.push('ก้าวเดิน ' + stepDays + ' วัน');
+    if (ex.changed.length) done.push('ออกกำลังกาย ' + ex.changed.length + ' รายการ');
+    if (ex.waiting && announce) showToast('มี session เวทจาก Polar ' + ex.waiting + ' รายการ ยังไม่ได้บันทึกท่า', 'info');
     if (announce) showToast(done.length ? 'Sync Polar แล้ว อัปเดต ' + done.join(', ') : 'Sync Polar แล้ว ไม่มีข้อมูลใหม่', 'success');
   }).catch(function(e){
     if (e.code === 'not_connected') _polar.connected = false;
@@ -15038,6 +15167,8 @@ function disconnectPolar() {
   polarCall('disconnect').then(function(){
     _polar.connected = false;
     localStorage.removeItem('gd_polar_last_sync');
+    localStorage.setItem('gd_polar_connected', '0');
+    localStorage.removeItem('gd_polar_exercises');
     showToast('ยกเลิกการเชื่อมต่อ Polar แล้ว', 'success');
   }).catch(function(e){ showToast('ยกเลิกไม่สำเร็จ: ' + e.message, 'error'); })
     .then(function(){ _polarBusy(false); });
