@@ -1756,3 +1756,13 @@ test('Polar sessions complete a waiting weight session, add cardio once, keep ty
   const c = mergePolarExercises([], {}, [lift], opts);
   assert.strictEqual(JSON.stringify([c.waiting, c.changed.length, c.seen]), '[1,0,{}]');
 });
+
+test('a check-in change is better or worse only for metrics that have a direction', () => {
+  const { checkinVerdict } = load(['checkinVerdict']);
+  const v = (m) => { const r = checkinVerdict(m); return r.word + '/' + r.tone; };
+  assert.strictEqual(v({ key: 'debt', better: 'down', diff: 0.7, avg: 11.2 }), 'แย่ลง/warn');
+  assert.strictEqual(v({ key: 'consistency', better: 'up', diff: -39, avg: 64 }), 'แย่ลง/bad');
+  assert.strictEqual(v({ key: 'hrv', better: 'up', diff: 4, avg: 42 }), 'ดีขึ้น/good');
+  assert.strictEqual(v({ key: 'respRate', better: null, diff: -0.4, avg: 15 }), 'ปกติ/mid');
+  assert.strictEqual(v({ key: 'strain', better: null, diff: -8, avg: 13 }), 'ซ้อมเบา/mid');
+});
