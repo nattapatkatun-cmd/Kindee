@@ -13,6 +13,7 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.VibratorManager
+import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,7 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performRotaryScrollInput
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -137,7 +140,7 @@ class WearTest {
                 onSkipRest = { w = w.skipRest() },
             )
         }
-        compose.onNodeWithText("+").performClick()          // 62.5 → 65
+        repeat(5) { compose.onNodeWithText("+").performClick() }   // 62.5 → 65
         compose.onNodeWithText("8").performClick()          // now editing reps
         compose.onNodeWithText("−").performClick()          // 8 → 7
         compose.mainClock.autoAdvance = false               // the countdown never goes idle
@@ -151,6 +154,26 @@ class WearTest {
         compose.onNodeWithText("65").assertExists()
         compose.onNodeWithText("รวม 455 kg").assertExists()
         shot("6-next-set")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun oneBezelTickIsOnePressOfAButton() {
+        show("4-set") { ExerciseScreen(Workout.start(push, 0), 0, null, { _, _ -> }, {}, {}, {}) }
+        val tick = ViewConfiguration.get(app).scaledVerticalScrollFactor
+        fun turn(ticks: Int) = repeat(kotlin.math.abs(ticks)) {
+            compose.onRoot().performRotaryScrollInput { rotateToScrollVertically(if (ticks > 0) -tick else tick) }
+            compose.waitForIdle()
+        }
+        turn(+1)
+        compose.onNodeWithText("63").assertExists()
+        turn(-3)
+        compose.onNodeWithText("61.5").assertExists()
+        compose.onNodeWithText("−").performClick()
+        compose.onNodeWithText("61").assertExists()
+        compose.onNodeWithText("8").performClick()          // now reps
+        turn(+2)
+        compose.onNodeWithText("10").assertExists()
+        compose.onNodeWithText("61").assertExists()
     }
 
     @Test fun restWithTheLongestText() {

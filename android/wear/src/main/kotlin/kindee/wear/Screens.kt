@@ -1,5 +1,6 @@
 package kindee.wear
 
+import android.view.ViewConfiguration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -393,12 +395,15 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
     var reps by rememberSaveable(index, ex.sets.size) { mutableIntStateOf(start.second) }
     var editReps by rememberSaveable(index) { mutableStateOf(false) }
     var turned by remember { mutableFloatStateOf(0f) }
+    // What the system reports for one tick of the bezel; it depends on the screen's density.
+    val context = LocalContext.current
+    val pxPerTick = remember { ViewConfiguration.get(context).scaledVerticalScrollFactor }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    fun step(up: Boolean, bezel: Boolean) {
-        val sign = if (up) 1 else -1
-        if (editReps) reps = stepReps(reps, sign) else kg = stepWeight(kg, sign * if (bezel) 0.5 else 2.5)
+    // The buttons and the bezel change the value by the same amount.
+    fun step(sign: Int) {
+        if (editReps) reps = stepReps(reps, sign) else kg = stepWeight(kg, sign * WEIGHT_STEP_KG)
     }
 
     ScreenScaffold {
@@ -406,11 +411,9 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
             Modifier
                 .fillMaxSize()
                 .onRotaryScrollEvent {
-                    turned += it.verticalScrollPixels
-                    while (kotlin.math.abs(turned) >= BEZEL_STEP_PX) {
-                        step(up = turned > 0, bezel = true)
-                        turned -= if (turned > 0) BEZEL_STEP_PX else -BEZEL_STEP_PX
-                    }
+                    turned -= it.verticalScrollPixels / pxPerTick   // minus: as felt on a Galaxy Watch
+                    while (turned >= 0.99f) { step(+1); turned -= 1 }
+                    while (turned <= -0.99f) { step(-1); turned += 1 }
                     true
                 }
                 .focusRequester(focus)
@@ -432,11 +435,11 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StepButton("−") { step(up = false, bezel = false) }
+                StepButton("−") { step(-1) }
                 Value(formatWeight(kg), "kg", !editReps) { editReps = false }
                 Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF4A4458)))
                 Value(reps.toString(), "ครั้ง", editReps) { editReps = true }
-                StepButton("+") { step(up = true, bezel = false) }
+                StepButton("+") { step(+1) }
             }
             // Keeps its place while there is no reading, so nothing moves under the finger.
             Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
@@ -458,7 +461,7 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
     }
 }
 
-private const val BEZEL_STEP_PX = 48f
+private const val WEIGHT_STEP_KG = 0.5
 
 @Composable
 private fun StepButton(label: String, onClick: () -> Unit) = Box(
