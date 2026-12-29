@@ -6,10 +6,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kindee.core.SleepSession
 import kindee.core.Weighing
 import kindee.core.appDay
 import kindee.core.firstWeighings
 import kindee.core.healthDay
+import kindee.core.nightOf
 import kindee.core.restingHr
 import org.json.JSONObject
 
@@ -20,6 +22,7 @@ data class Report(
     val scale: String? = null,
     val kg: Double? = null, val kgDate: String? = null,
     val bpm: Int? = null, val bpmDate: String? = null,
+    val sleep: Double? = null, val sleepDate: String? = null,
     val error: String? = null,
 )
 
@@ -45,7 +48,8 @@ class Sync(
         fun text(k: String) = optString(k).ifEmpty { null }
         Report(
             optLong("at"), optJSONArray("scales")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty(), scale,
-            optDouble("kg").takeIf { !it.isNaN() }, text("kgDate"), optInt("bpm").takeIf { it > 0 }, text("bpmDate"), text("error"),
+            optDouble("kg").takeIf { !it.isNaN() }, text("kgDate"), optInt("bpm").takeIf { it > 0 }, text("bpmDate"),
+            optDouble("sleep").takeIf { !it.isNaN() }, text("sleepDate"), text("error"),
         )
     }
 
@@ -57,7 +61,7 @@ class Sync(
         val today = appDay(now(), zone)
         // Health Connect gives 30 days back from the day access was granted. After that a few days
         // are enough (the scale or the watch may deliver late), until the access or the scale changes.
-        fun reading() = (granted - BACKGROUND).sorted().joinToString() + "|" + scale
+        fun reading() = "2|" + (granted - BACKGROUND).sorted().joinToString() + "|" + scale
         val before = reading()
         val all = prefs.getString("done", null) != before
         val first = today.minusDays(if (all) 29 else 3)
@@ -70,16 +74,21 @@ class Sync(
         val weights = scale?.let { firstWeighings(weighings, it, zone) }.orEmpty()
 
         var bpm = old.bpm to old.bpmDate
+        var slept = old.sleep to old.sleepDate
+        val heart = granted.containsAll(HEART)
         generateSequence(first) { it.plusDays(1) }.takeWhile { it <= today }.forEach { day ->
+            val sleep = if (heart) sleepBefore(day, end) else emptyList()
+            val night = nightOf(day, sleep, zone)
+            night?.let { slept = it.hours to day.toString() }
             // Finished days only: a morning's value runs higher than a whole day's, and would look
             // like a raised resting heart rate next to the days before it.
-            val rhr = if (day < today && granted.containsAll(HEART)) resting(day, end) else null
+            val rhr = if (day < today && heart) resting(day, end, sleep) else null
             rhr?.let { bpm = it.bpm to day.toString() }
-            healthDay(day, weights[day], rhr)?.let { send(day.toString(), it) }
+            healthDay(day, weights[day], rhr, night)?.let { send(day.toString(), it) }
         }
         val kg: Pair<LocalDate, Weighing>? = weights.maxByOrNull { it.key }?.toPair()
         save(old.copy(
-            at = now(), scales = scales, error = null, bpm = bpm.first, bpmDate = bpm.second,
+            at = now(), scales = scales, error = null, bpm = bpm.first, bpmDate = bpm.second, sleep = slept.first, sleepDate = slept.second,
             kg = kg?.second?.kg ?: old.kg, kgDate = kg?.first?.toString() ?: old.kgDate,
         ))
         // A scale found while reading only a few days still has its older days to come.
@@ -88,14 +97,18 @@ class Sync(
 
     fun failed(message: String) = save(report().copy(error = message))
 
-    private suspend fun resting(day: LocalDate, end: Instant): kindee.core.RestingHr? {
+    /** From the noon before, so the night and the naps of the day are in it. */
+    private suspend fun sleepBefore(day: LocalDate, end: Instant): List<SleepSession> {
+        val from = day.minusDays(1).atTime(LocalTime.NOON).atZone(zone).toInstant()
+        return source.sleep(from, minOf(day.atTime(22, 0).atZone(zone).toInstant(), end))
+    }
+
+    private suspend fun resting(day: LocalDate, end: Instant, sleep: List<SleepSession>): kindee.core.RestingHr? {
         val from = dayStart(day)
         val to = minOf(day.atTime(22, 0).atZone(zone).toInstant(), end)
         if (from >= to) return null
-        // The night began the evening before.
-        val sleep = source.sleep(day.minusDays(1).atTime(LocalTime.NOON).atZone(zone).toInstant(), to)
         if (sleep.isEmpty()) return null
-        return restingHr(day, source.heart(from, to), sleep, source.exercise(from, to), zone)
+        return restingHr(day, source.heart(from, to), sleep.map { it.span }, source.exercise(from, to), zone)
     }
 
     /** Only what changed since it was last sent. */
@@ -109,7 +122,7 @@ class Sync(
     private fun save(r: Report) = prefs.edit {
         putString("report", JSONObject(mapOf(
             "at" to r.at, "scales" to org.json.JSONArray(r.scales), "kg" to r.kg, "kgDate" to r.kgDate,
-            "bpm" to r.bpm, "bpmDate" to r.bpmDate, "error" to r.error,
+            "bpm" to r.bpm, "bpmDate" to r.bpmDate, "sleep" to r.sleep, "sleepDate" to r.sleepDate, "error" to r.error,
         ).filterValues { it != null }).toString())
     }
 

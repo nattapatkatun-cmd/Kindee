@@ -14895,7 +14895,7 @@ function syncSleepLog(data){
     scoreLabel:data.scoreLabel||null,recoveryScore:data.recoveryScore||null,recoveryEmoji:data.recoveryEmoji||null,
     recoveryResultHTML:data.recoveryResultHTML||null,recoveryData:data.recoveryData||null,recommendation:data.recoveryRec||null,
     polarStrain:data.polarStrain||null,polarTolerance:data.polarTolerance||null,
-    nightHR:data.nightHR||null,polarAuto:data.polarAuto||null,rhrAuto:data.rhrAuto||null};
+    nightHR:data.nightHR||null,polarAuto:data.polarAuto||null,rhrAuto:data.rhrAuto||null,hcNight:data.hcNight||null};
   var i=log.findIndex(function(s){return s.date===data.date;});
   if(i>=0){ // merge, never overwrite existing values with null
     // Not on the manual form, so a manual save must carry them over. A field the user changed
@@ -14903,6 +14903,7 @@ function syncSleepLog(data){
     if(rec.nightHR==null && log[i].nightHR!=null) rec.nightHR=log[i].nightHR;
     if(rec.polarAuto==null && log[i].polarAuto!=null) rec.polarAuto=log[i].polarAuto;
     if(rec.rhrAuto==null && log[i].rhrAuto!=null) rec.rhrAuto=log[i].rhrAuto;
+    if(rec.hcNight==null && log[i].hcNight!=null) rec.hcNight=log[i].hcNight;
     if(rec.sleepScore==null && log[i].sleepScore!=null) rec.sleepScore=log[i].sleepScore;
     if(rec.scoreLabel==null && log[i].scoreLabel!=null) rec.scoreLabel=log[i].scoreLabel;
     if(rec.recoveryScore==null && log[i].recoveryScore!=null) rec.recoveryScore=log[i].recoveryScore;
@@ -14968,7 +14969,7 @@ function applyPolarNights(nights) {
   (nights || []).slice().sort(function(a,b){ return a.date < b.date ? -1 : 1; }).forEach(function(n){
     if (!n || !n.date || n.date > today) return;
     var row = safeJSON('gd_sleep_log', []).filter(function(s){ return s.date === n.date; })[0] || null;
-    var rec = mergePolarNight(row, n);
+    var rec = mergePolarNight(dropHealthNight(row), n);
     if (!rec) return;
     if (rec.hrv && !rec.hrvBaseline) {
       var base = computeAutoHRVBaseline(rec.date);
@@ -15254,7 +15255,7 @@ function disconnectPolar() {
 //   out: settings/watchPlan   what to show (plan, last weights, rest times, water goal)
 //   in:  waterEvents/{id}     drinks, shared with this app
 //   in:  watchSessions/{id}   finished weight sessions, turned into log rows here
-//   in:  healthDays/{date}    scale weight and resting HR from the phone app (Health Connect)
+//   in:  healthDays/{date}    scale weight, resting HR and sleep from the phone app (Health Connect)
 // Exercise matching, e1RM, PRs and burn stay here so there is one implementation of each.
 var WATCH_SYNC_MIN_GAP_MS = 20 * 1000;
 var _watch = { busy: false, last: 0, seen: {}, health: [] };
@@ -15472,12 +15473,59 @@ function applyHealthRhr(days) {
     if (rec) saveAutoSleepRow(rec);
   });
 }
+// A night Polar has nothing for (it needs about 4 hours of sleep), taken from Samsung Health.
+// `hcNight` remembers what was written, like polarAuto. Never mixed into a night that was typed
+// or came from Polar: two devices do not agree on where the stages are.
+function mergeHealthNight(row, sleep, date) {
+  if (!sleep || !(sleep.hours >= 1 && sleep.hours <= 14)) return null;
+  var out = Object.assign({}, row || {}, { date: date }), auto = out.hcNight || {}, changed = false;
+  if (out.hours > 0 && out.hours !== auto.hours) return null;
+  function mine(k) { return out[k] == null || out[k] === auto[k]; }
+  var next = Object.assign({}, auto);
+  function put(k) {
+    if (sleep[k] == null || !mine(k)) return;
+    if (out[k] !== sleep[k]) { out[k] = sleep[k]; changed = true; }
+    next[k] = sleep[k];
+  }
+  put('hours');
+  if (sleep.timeInBed >= out.hours) put('timeInBed');
+  if (mine('deepSleep') && mine('remSleep') && (sleep.deepSleep || 0) + (sleep.remSleep || 0) <= Math.round(out.hours * 60)) { put('deepSleep'); put('remSleep'); }
+  if (mine('bedtime') && mine('wakeTime')) { put('bedtime'); put('wakeTime'); }
+  if (!changed) return null;
+  out.hcNight = next;
+  return out;
+}
+// Polar has the night after all: its own replaces the whole of the other one.
+function dropHealthNight(row) {
+  if (!row || !row.hcNight || row.hcNight.hours == null) return row;
+  var out = Object.assign({}, row, { hcNight: {} });   // not null: syncSleepLog carries a missing mark over
+  Object.keys(row.hcNight).forEach(function(k){ if (out[k] === row.hcNight[k]) out[k] = null; });
+  return out;
+}
+// Polar delivers a normal night during the morning; filling it first would change the score twice.
+function isPolarNightDue(date, hours, now) {
+  return localStorage.getItem('gd_polar_connected') === '1' && hours >= 4 && date === localDateStr(now) && now.getHours() < 12;
+}
+function applyHealthNights(days) {
+  var count = 0;
+  days.forEach(function(day){
+    if (!day.sleep || isPolarNightDue(day.date, day.sleep.hours, new Date())) return;
+    var rec = mergeHealthNight(safeJSON('gd_sleep_log', []).find(function(s){ return s.date === day.date; }), day.sleep, day.date);
+    if (!rec) return;
+    if (rec.bedtime && rec.wakeTime) rec.consistency = computeConsistency(rec.bedtime, rec.wakeTime, rec.date);
+    saveAutoSleepRow(rec);
+    count++;
+  });
+  return count;
+}
 function importHealthDays() {
   var d = new Date(); d.setDate(d.getDate() - HEALTH_DAYS_BACK);
   return window.FB.loadHealthDays(localDateStr(d)).then(function(days){
     var today = localDateStr();
     _watch.health = (days || []).filter(function(x){ return x && x.date <= today; })
       .sort(function(a,b){ return a.date < b.date ? -1 : 1; });
+    var refill = _sleepFormIsBlank(), dateEl = document.getElementById('sleep-date');
+    if (applyHealthNights(_watch.health) && refill && (!dateEl || !dateEl.value || dateEl.value === today)) loadSleepUI();
     applyHealthRhr(_watch.health);
     applyHealthWeights(_watch.health);
   });

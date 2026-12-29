@@ -1219,7 +1219,7 @@ test('scale weight and resting HR from the phone app arrive once and respect wha
   const r = await page.evaluate(async ([src, sample]) => {
     eval(src);
     const back = (n) => { const d = new Date(localDateStr() + 'T12:00:00'); d.setDate(d.getDate() - n); return localDateStr(d); };
-    const day = (n, kg, bpm) => ({ ...sample, date: back(n), weight: { ...sample.weight, kg, at: new Date(back(n) + 'T07:30:00').getTime() }, rhr: { ...sample.rhr, bpm } });
+    const day = (n, kg, bpm) => ({ ...sample, sleep: undefined, date: back(n), weight: { ...sample.weight, kg, at: new Date(back(n) + 'T07:30:00').getTime() }, rhr: { ...sample.rhr, bpm } });
     WT.log = [{ id: 1, date: back(3), time: '07:00', weight: 72, waist: 80, note: '' }, { id: 2, date: back(2), time: '07:00', weight: 71.8, waist: null, note: '' }];
     localStorage.setItem('gd_weight', JSON.stringify(WT.log));
     const night = (n, x) => ({ date: back(n), hours: 7, hrv: null, rhr: null, ...x });
@@ -1248,6 +1248,29 @@ test('scale weight and resting HR from the phone app arrive once and respect wha
   assert.deepStrictEqual(r, { log: [['old', 72], ['typed', 71.8], ['scale', 71.5]], asked: 1, no: 95, profile: 71.5, cache: null,
     rhr: [50, 58, 57], base: [null, 7], saved: 1, deleted: [['old', 72], ['typed', 71.8]], kind: 'auto' });
   await noErrors(page, 'health days');
+  await page.close();
+});
+
+test('a short night Polar skipped comes from Samsung Health, and Polar still wins', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async ([src, sample]) => {
+    eval(src);
+    localStorage.setItem('gd_polar_connected', '1');
+    localStorage.setItem('gd_sleep_log', '[]');
+    window.FB = makeWatchFB([], []); window.FB_OK = true;
+    const today = localDateStr(), row = () => JSON.parse(localStorage.getItem('gd_sleep_log'))[0];
+    __db.health = { [today]: { date: today, sleep: sample.sleep, rhr: sample.rhr } };
+    await syncFromWatch();
+    const out = { first: [row().hours, row().bedtime, row().rhr, row().sleepScore > 0, S.sleepData.hours] };
+    applyPolarNights([{ date: today, hours: 4.5, bedtime: '01:15', wakeTime: '06:00', hrv: 50 }]);
+    await syncFromWatch();
+    out.polar = [row().hours, row().bedtime, row().deepSleep, row().hrv, S.sleepData.hours];
+    const at = (h) => { const d = new Date(today + 'T00:00:00'); d.setHours(h); return d; };
+    out.due = [isPolarNightDue(today, 7, at(8)), isPolarNightDue(today, 3, at(8)), isPolarNightDue(today, 7, at(13))];
+    return out;
+  }, [watchFBSource, require('./fixtures/watch/health.json')]);
+  assert.deepStrictEqual(r, { first: [3.25, '02:30', 58, true, 3.25], polar: [4.5, '01:15', null, 50, 4.5], due: [true, false, false] });
+  await noErrors(page, 'short night');
   await page.close();
 });
 

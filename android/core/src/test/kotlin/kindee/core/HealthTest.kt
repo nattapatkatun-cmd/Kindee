@@ -44,11 +44,32 @@ class HealthTest {
         assertNull(rhr(beats(at(27, 8), at(27, 20), 60), sleep = listOf(Span(at(27, 13), at(27, 14)))), "only a nap")
     }
 
+    private fun session(from: Long, to: Long, vararg stages: Pair<Stage, Span>) = SleepSession(Span(from, to), stages.toList())
+    private fun nightOf(vararg s: SleepSession) = nightOf(day, s.toList(), bkk)
+
+    @Test fun `a short night, with stages`() {
+        val s = session(at(27, 2, 30), at(27, 6),
+            Stage.LIGHT to Span(at(27, 2, 30), at(27, 4, 30)), Stage.AWAKE to Span(at(27, 4, 30), at(27, 4, 45)),
+            Stage.DEEP to Span(at(27, 4, 45), at(27, 5, 30)), Stage.REM to Span(at(27, 5, 30), at(27, 6)))
+        assertEquals(Night(3.25, 3.5, 45, 30, "02:30", "06:00"), nightOf(s))
+        assertEquals(Night(3.25, 3.5, 45, 30, "02:30", "06:00"), nightOf(s, session(at(27, 13), at(27, 14, 30))), "and a nap")
+        assertEquals(Night(3.25, 3.5, 45, 30, "02:30", "06:00"), nightOf(s, session(at(27, 3), at(27, 5))), "written twice")
+    }
+
+    @Test fun `a night in parts, before midnight, and what is not a night`() {
+        assertEquals(Night(3.0, 4.0, null, null, "23:00", "03:00"), nightOf(session(at(26, 23), at(27, 1)), session(at(27, 2), at(27, 3))))
+        assertEquals("02:20", nightOf(session(at(26, 23), at(27, 2, 20)))?.wakeTime, "woke for good before three")
+        assertNull(nightOf(session(at(26, 19), at(26, 21))), "an evening nap")
+        assertNull(nightOf(session(at(27, 13), at(27, 14, 30))), "a nap")
+        assertNull(nightOf(session(at(27, 5), at(27, 5, 40))), "under an hour")
+        assertNull(nightOf(session(at(28, 0), at(28, 6))), "tomorrow's")
+    }
+
     @Test fun `writes the shape the web app reads`() {
         val file = json.parseToJsonElement(File(System.getProperty("fixtures"), "health.json").readText()).jsonObject
-        val doc = healthDay(day, Weighing(72.4, 1798327800000, "com.example.scale"), RestingHr(58, 480))!!
+        val doc = healthDay(day, Weighing(72.4, 1798327800000, "com.example.scale"), RestingHr(58, 480), Night(3.25, 3.5, 45, 30, "02:30", "06:00"))!!
         assertEquals(file.keys, doc.keys)
-        for (k in listOf("weight", "rhr")) {
+        for (k in listOf("weight", "rhr", "sleep")) {
             val want = file[k]!!.jsonObject.mapValues { it.value.jsonPrimitive.content }
             assertEquals(want, (doc[k] as Map<*, *>).entries.associate { it.key.toString() to it.value.toString() })
         }

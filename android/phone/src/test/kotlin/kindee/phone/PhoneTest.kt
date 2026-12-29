@@ -1,6 +1,7 @@
 package kindee.phone
 
 import android.app.Application
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -8,11 +9,14 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kindee.core.HeartSample
+import kindee.core.SleepSession
 import kindee.core.Span
 import kindee.core.Weighing
 import kotlinx.coroutines.runBlocking
@@ -22,7 +26,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -42,7 +48,7 @@ class PhoneTest {
         override suspend fun weighings(from: Instant, to: Instant) = weights.within(from, to) { it.at }.also { asked = from }
         override suspend fun heart(from: Instant, to: Instant) =
             (0..2000).map { HeartSample(at(27, 0) + it * 60_000L, if (it < 360) 45 else 58) }.within(from, to) { it.at }
-        override suspend fun sleep(from: Instant, to: Instant) = listOf(Span(at(26, 23), at(27, 6))).within(from, to) { it.start }
+        override suspend fun sleep(from: Instant, to: Instant) = listOf(SleepSession(Span(at(26, 23), at(27, 6)))).within(from, to) { it.span.start }
         override suspend fun exercise(from: Instant, to: Instant) = emptyList<Span>()
     }
 
@@ -55,6 +61,7 @@ class PhoneTest {
         assertEquals(listOf("2026-12-05", "2026-12-27"), sent.map { it.first })
         assertEquals(72.4, (sent[1].second["weight"] as Map<*, *>)["kg"])
         assertEquals(58L, (sent[1].second["rhr"] as Map<*, *>)["bpm"])
+        assertEquals(7.0, (sent[1].second["sleep"] as Map<*, *>)["hours"])
         assertEquals("com.arboleaf.scale", sync(source).scale)
         sync(source).report().let { assertEquals(listOf<Any?>(72.4, "2026-12-27", 58), listOf(it.kg, it.kgDate, it.bpm)) }
 
@@ -81,6 +88,7 @@ class PhoneTest {
     @Test fun theRestingHeartRateWaitsForTheDayToEnd() = runBlocking {
         sync(Fake(), at(27, 21)).run()
         assertTrue(sent.none { "rhr" in it.second })
+        assertTrue("the night does not wait", "sleep" in sent.last().second)
         sync(Fake()).run()
         assertEquals("2026-12-27", sent.last().first)
         assertTrue("rhr" in sent.last().second)
@@ -110,6 +118,18 @@ class PhoneTest {
         assertTrue(sent.none { "weight" in it.second })
     }
 
+    @Test fun theIconOpensKindeeOnceTheSyncScreenWasSeen() {
+        assertEquals(KindeeActivity::class.java.name, app.packageManager.getLaunchIntentForPackage(app.packageName)!!.component!!.className)
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        fun open() = Robolectric.buildActivity(KindeeActivity::class.java, Intent(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).create()
+        assertEquals(MainActivity::class.java.name, open().let { shadowOf(it.get()).nextStartedActivity.component!!.className.also { _ -> it.destroy() } })
+
+        KindeeActivity.markSetupSeen(app)
+        val opened = generateSequence(shadowOf(open().get())::getNextStartedActivity).toList()
+        assertTrue(opened.none { it.component?.className == MainActivity::class.java.name })
+        assertEquals(1, WorkManager.getInstance(app).getWorkInfosForUniqueWork("opened").get().size)
+    }
+
     private fun shot(name: String, s: ScreenState, onAllow: () -> Unit = {}, onScale: (String) -> Unit = {}) {
         compose.setContent { PhoneScreen(s, onAllow = onAllow, onScale = onScale, scaleName = { if ("arbo" in it) "arboleaf" else "eufy" }) }
         compose.waitForIdle()
@@ -132,7 +152,7 @@ class PhoneTest {
         var picked = ""
         val all = HEART + WEIGHT + BACKGROUND
         shot("3-ready", ScreenState(signedIn = true, granted = all, wanted = all, report = Report(
-            at(27, 21), listOf("com.arboleaf.scale", "com.eufy"), "com.arboleaf.scale", 72.4, "2026-12-27", 58, "2026-12-27")), onScale = { picked = it })
+            at(27, 21), listOf("com.arboleaf.scale", "com.eufy"), "com.arboleaf.scale", 72.4, "2026-12-27", 58, "2026-12-27", 3.25, "2026-12-27")), onScale = { picked = it })
         compose.onNodeWithText("72.4 กก.").assertExists()
         compose.onNodeWithText("eufy").performClick()
         assertEquals("com.eufy", picked)

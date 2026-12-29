@@ -1,5 +1,6 @@
 {
   "date": "2026-12-27",
   "weight": { "kg": 72.4, "at": 1798327800000, "app": "com.example.scale" },
-  "rhr": { "bpm": 58, "minutes": 480 }
+  "rhr": { "bpm": 58, "minutes": 480 },
+  "sleep": { "hours": 3.25, "timeInBed": 3.5, "deepSleep": 45, "remSleep": 30, "bedtime": "02:30", "wakeTime": "06:00" }
 }

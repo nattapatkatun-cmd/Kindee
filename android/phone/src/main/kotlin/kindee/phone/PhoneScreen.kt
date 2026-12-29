@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class ScreenState(
     val configured: Boolean = true,
@@ -66,7 +67,7 @@ fun PhoneScreen(
                     Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(64.dp))
                     Column {
                         Text("กินดี ซิงค์", style = MaterialTheme.typography.headlineSmall)
-                        Muted("ส่งน้ำหนักและชีพจรขณะพักเข้ากินดี")
+                        Muted("ส่งน้ำหนัก การนอน และชีพจรขณะพักเข้ากินดี")
                     }
                 }
                 when {
@@ -80,9 +81,10 @@ fun PhoneScreen(
                 }
                 s.report.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 OutlinedButton(onOpen, Modifier.fillMaxWidth()) { Text("เปิดกินดี") }
+                Muted("กลับมาหน้านี้ได้โดยกดค้างที่ไอคอนกินดี แล้วเลือก ตั้งค่าซิงค์")
                 Muted(
                     "อ่านจาก Health Connect เท่านั้น ไม่เขียนกลับ: น้ำหนัก (ไม่อ่านไขมันหรือมวลกล้ามเนื้อ) และหัวใจ การนอน การออกกำลังกาย " +
-                        "เพื่อคำนวณชีพจรขณะพักในเครื่องนี้ ส่งเฉพาะน้ำหนักกับผลชีพจรของแต่ละวันเข้าบัญชีกินดีของคุณ",
+                        "ชีพจรขณะพักคำนวณในเครื่องนี้ ส่งเฉพาะน้ำหนัก การนอน และผลชีพจรของแต่ละวันเข้าบัญชีกินดีของคุณ",
                 )
                 if (s.signedIn) TextButton(onSignOut, Modifier.align(Alignment.CenterHorizontally)) { Text("ออกจากระบบ") }
             }
@@ -110,6 +112,9 @@ private fun Ready(s: ScreenState, onAllow: () -> Unit, onSync: () -> Unit, onSca
                 Text(scaleName(app))
             }
         }
+    }
+    if (s.granted.containsAll(HEART)) Info("การนอนจากนาฬิกา", r.sleep?.let { h -> (h * 60).roundToInt().let { "${it / 60} ชม. ${it % 60} นาที" } }, r.sleepDate) {
+        Muted("กินดีใช้เฉพาะคืนที่ Polar ไม่มีข้อมูลและไม่ได้กรอกเอง")
     }
     if (s.granted.containsAll(HEART)) Info("ชีพจรขณะพัก (คำนวณ)", r.bpm?.let { "$it bpm" }, r.bpmDate) {
         Muted("จากช่วงที่ตื่นและอยู่นิ่ง ต้องมีข้อมูลการนอนของคืนนั้น และหัวใจตอนตื่นอย่างน้อย 2 ชั่วโมง วันที่ข้อมูลไม่พอจะเว้นว่าง ค่าของวันนี้จะมาพรุ่งนี้")

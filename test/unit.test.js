@@ -1849,3 +1849,22 @@ test('an automatic RHR fills blanks only and is compared with its own kind', () 
   assert.strictEqual(mergeHealthRhr(null, { bpm: 60 }), null, 'no night to attach it to');
   assert.strictEqual(mergeHealthRhr(row, { bpm: 20 }), null);
 });
+
+test("a Samsung night fills only what Polar and the user left empty, and gives way to Polar's", () => {
+  const { mergeHealthNight, dropHealthNight, mergePolarNight } = load(['mergeHealthNight', 'dropHealthNight', 'mergePolarNight']);
+  const { sleep } = require('./fixtures/watch/health.json'), date = '2026-12-24';
+  const night = mergeHealthNight(undefined, sleep, date);
+  for (const k of Object.keys(sleep)) assert.strictEqual(night[k], sleep[k], k);
+  assert.strictEqual(mergeHealthNight(night, sleep, date), null, 'the same again');
+  assert.strictEqual(mergeHealthNight(night, { ...sleep, hours: 3.4 }, date).hours, 3.4, 'refreshed');
+  assert.strictEqual(mergeHealthNight({ date, hours: 5 }, sleep, date), null, 'typed');
+  assert.strictEqual(mergeHealthNight(mergePolarNight(null, POLAR_NIGHT), sleep, date), null, "Polar's");
+  assert.strictEqual(mergeHealthNight({ ...night, hours: 5 }, sleep, date), null, 'edited');
+  assert.strictEqual(mergeHealthNight(undefined, { ...sleep, hours: 0.5 }, date), null);
+  assert.strictEqual(mergeHealthNight(undefined, { ...sleep, deepSleep: 200 }, date).deepSleep, undefined);
+  const taken = mergePolarNight(dropHealthNight({ ...night, rhr: 55 }), POLAR_NIGHT);
+  for (const k of ['hours', 'deepSleep', 'remSleep', 'bedtime', 'wakeTime']) assert.strictEqual(taken[k], POLAR_NIGHT[k], k);
+  assert.strictEqual(taken.rhr, 55);
+  assert.strictEqual(mergePolarNight(dropHealthNight(taken), POLAR_NIGHT), null, 'settled');
+  assert.strictEqual(mergeHealthNight(taken, sleep, date), null);
+});

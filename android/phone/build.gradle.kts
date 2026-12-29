@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.nattapatkatun_cmd.kindee"
         minSdk = 34   // Health Connect is part of the system from here on
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     sourceSets["main"].kotlin.directories.add("../shared/kotlin")
     // The launcher icon.
@@ -38,6 +38,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.compose.material3:material3:1.5.0")
     implementation("androidx.health.connect:connect-client:1.1.0")
+    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.8.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.credentials:credentials:1.6.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
@@ -48,6 +49,7 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.work:work-testing:2.12.0")
     testImplementation("androidx.test:core-ktx:1.7.0")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.11.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.11.0")

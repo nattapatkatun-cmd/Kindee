@@ -15,7 +15,9 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.Instant
 import kindee.core.HeartSample
+import kindee.core.SleepSession
 import kindee.core.Span
+import kindee.core.Stage
 import kindee.core.Weighing
 import kotlin.math.roundToInt
 import kotlin.reflect.KClass
@@ -31,7 +33,7 @@ interface HealthSource {
     suspend fun granted(): Set<String>
     suspend fun weighings(from: Instant, to: Instant): List<Weighing>
     suspend fun heart(from: Instant, to: Instant): List<HeartSample>
-    suspend fun sleep(from: Instant, to: Instant): List<Span>
+    suspend fun sleep(from: Instant, to: Instant): List<SleepSession>
     suspend fun exercise(from: Instant, to: Instant): List<Span>
 }
 
@@ -52,8 +54,15 @@ class HealthReader(context: Context) : HealthSource {
     override suspend fun heart(from: Instant, to: Instant) = read(HeartRateRecord::class, from, to, setOf(DataOrigin(SAMSUNG_HEALTH)))
         .flatMap { r -> r.samples.map { HeartSample(it.time.toEpochMilli(), it.beatsPerMinute.toInt()) } }
 
-    override suspend fun sleep(from: Instant, to: Instant) = read(SleepSessionRecord::class, from, to)
-        .map { Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
+    override suspend fun sleep(from: Instant, to: Instant) = read(SleepSessionRecord::class, from, to, setOf(DataOrigin(SAMSUNG_HEALTH)))
+        .map { r -> SleepSession(Span(r.startTime.toEpochMilli(), r.endTime.toEpochMilli()), r.stages.map { stage(it.stage) to Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }) }
+
+    private fun stage(type: Int) = when (type) {
+        SleepSessionRecord.STAGE_TYPE_DEEP -> Stage.DEEP
+        SleepSessionRecord.STAGE_TYPE_REM -> Stage.REM
+        SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED -> Stage.AWAKE
+        else -> Stage.LIGHT
+    }
 
     override suspend fun exercise(from: Instant, to: Instant) = read(ExerciseSessionRecord::class, from, to)
         .map { Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }

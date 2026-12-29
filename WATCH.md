@@ -67,12 +67,15 @@ Written by the phone app from Health Connect, one document per app day (04:00), 
 | `date` | `YYYY-MM-DD`, also the id |
 | `weight` | `{ kg, at, app }`: the first weighing of the day from the one scale app chosen on the phone. `at` is epoch ms |
 | `rhr` | `{ bpm, minutes }`: resting heart rate estimated from Samsung Health readings taken awake and still (`core/Health.kt`), and how many minutes it rests on. Finished days only |
+| `sleep` | `{ hours, timeInBed, deepSleep, remSleep, bedtime, wakeTime }`: the night that ended that morning, from Samsung Health, in sleep-log units (hours; minutes for stages, missing when none were recorded). Naps are left out |
 | `weightNo` | written by the web app: a weight the user refused or deleted, not offered again |
 
-Either of `weight` and `rhr` may be missing. The web app decides what to use:
+Any of `weight`, `rhr` and `sleep` may be missing. The web app decides what to use:
 - a typed weight wins; an imported one (`src: 'hc'` in the weight log) follows the scale; an odd jump is asked about
 - `rhr` fills an empty field of an existing sleep row and is marked `rhrAuto`. It is measured awake, so it is
   only compared with other automatic values, never with typed ones (`rhrKind`)
+- `sleep` is used only for a night that neither Polar nor the user filled (Polar needs about 4 hours), marked
+  `hcNight`. If Polar delivers the night later, it replaces all of it
 
 ## Later
 

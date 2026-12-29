@@ -1,7 +1,6 @@
 package kindee.phone
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,8 +19,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-private const val WEB_APP = "https://nattapatkatun-cmd.github.io/Kindee/"
-
 class MainActivity : ComponentActivity() {
     private val app get() = application as PhoneApp
     private var state by mutableStateOf(ScreenState())
@@ -31,6 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        KindeeActivity.markSetupSeen(this)
         setContent {
             PhoneScreen(
                 state,
@@ -39,7 +37,7 @@ class MainActivity : ComponentActivity() {
                 onAllow = ::allow,
                 onSync = ::refresh,
                 onScale = { app.sync.scale = it; refresh() },
-                onOpen = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEB_APP))) },
+                onOpen = { startActivity(Intent(this, KindeeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
                 scaleName = ::appName,
             )
         }
