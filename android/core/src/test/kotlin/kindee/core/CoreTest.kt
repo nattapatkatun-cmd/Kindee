@@ -76,6 +76,9 @@ class CoreTest {
         assertEquals(0, w1.adjustRest(-300, 1000).restLeftMs(1000))
         assertEquals(0, w1.adjustRest(15, 999_999_999).restLeftMs(999_999_999), "a finished rest is not restarted")
         assertEquals(w0, w1.undoSet(0))
+        val w3 = w1.logSet(0, 60.0, 8, 2000).logSet(0, 0.0, 8, 3000)
+        assertEquals(listOf(false, true), listOf(w1, w3).map { it.exercises[0].done })
+        assertEquals(805.0, w3.exercises[0].volumeKg)
         assertEquals(w1, Workout.decode(w1.encode()))
         assertNull(Workout.decode("{"))
     }
@@ -85,6 +88,7 @@ class CoreTest {
         assertEquals(0.0, stepWeight(1.0, -2.5))
         assertEquals(1, stepReps(1, -1))
         assertEquals(listOf("BW", "60", "62.5"), listOf(0.0, 60.0, 62.5).map(::formatWeight))
+        assertEquals("2,700", formatThousands(2700))
         assertEquals(listOf("0:00", "0:01", "2:00"), listOf(0L, 1L, 120_000L).map(::formatRest))
     }
 

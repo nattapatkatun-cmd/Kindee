@@ -1,15 +1,22 @@
 package kindee.wear
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,49 +30,62 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.CurvedLayout
+import androidx.wear.compose.foundation.CurvedTextStyle
+import androidx.wear.compose.foundation.basicCurvedText
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
+import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.rememberPagerState
+import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.AppScaffold
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.CircularProgressIndicator
-import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.HorizontalPagerScaffold
+import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import kindee.core.ExerciseLog
 import kindee.core.PlanDay
 import kindee.core.Workout
 import kindee.core.appDay
 import kindee.core.dow
 import kindee.core.formatRest
+import kindee.core.formatThousands
 import kindee.core.formatWeight
 import kindee.core.stepReps
 import kindee.core.stepWeight
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private val DAYS = listOf("อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์")
+private const val PAGE_WATER = 0
+private const val PAGE_PROGRAM = 1
 
 @Composable
 fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: () -> Unit, toast: (String) -> Unit) {
     val cloud by model.cloud.collectAsStateWithLifecycle()
     val workout by model.workout.collectAsStateWithLifecycle()
-    MaterialTheme {
+    MaterialTheme(colorScheme = KindeeColors) {
         AppScaffold {
             if (!cloud.signedIn) {
                 SignInScreen(cloud.configured, onSignIn)
@@ -75,43 +95,49 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
             SwipeDismissableNavHost(nav, startDestination = "home") {
                 composable("home") {
                     HomeScreen(
-                        cloud = cloud,
-                        workout = workout,
-                        today = appDay(System.currentTimeMillis()).dow(),
-                        onWater = model.repo::addWater,
-                        onUndoWater = { toast(model.repo.undoWater()?.let { "ยกเลิก ${it.ml} ml แล้ว" } ?: "ไม่มีรายการให้ยกเลิก") },
-                        onDay = { day -> onWorkoutStart(); model.start(day); nav.navigate("workout") },
-                        onResume = { nav.navigate("workout") },
-                        onOtherDays = { nav.navigate("days") },
-                        onSignOut = model.repo::signOut,
+                        startPage = if (workout != null) PAGE_PROGRAM else PAGE_WATER,
+                        water = {
+                            WaterScreen(
+                                cloud,
+                                onWater = model.repo::addWater,
+                                onUndo = { toast(model.repo.undoWater()?.let { "ยกเลิก ${it.ml} ml แล้ว" } ?: "ไม่มีรายการให้ยกเลิก") },
+                            )
+                        },
+                        program = {
+                            ProgramScreen(
+                                cloud, workout,
+                                today = appDay(System.currentTimeMillis()).dow(),
+                                onStart = { day, index ->
+                                    onWorkoutStart()
+                                    model.start(day)
+                                    nav.navigate("exercise/$index")
+                                },
+                                onExercise = { nav.navigate("exercise/$it") },
+                                onFinish = {
+                                    model.finish { saved ->
+                                        toast(if (saved) "บันทึกแล้ว" else "บันทึกไม่สำเร็จ ข้อมูลยังอยู่ ลองอีกครั้ง")
+                                    }
+                                },
+                                onDiscard = model::discard,
+                                onOtherDays = { nav.navigate("days") },
+                                onSignOut = model.repo::signOut,
+                            )
+                        },
                     )
                 }
                 composable("days") {
                     DaysScreen(cloud.plan?.days.orEmpty()) { day ->
-                        onWorkoutStart(); model.start(day)
-                        nav.navigate("workout") { popUpTo("home") }
-                    }
-                }
-                composable("workout") {
-                    workout?.let { w ->
-                        WorkoutScreen(
-                            w,
-                            onExercise = { nav.navigate("exercise/$it") },
-                            onFinish = {
-                                model.finish { saved ->
-                                    if (saved) nav.popBackStack("home", false)
-                                    toast(if (saved) "บันทึกแล้ว" else "บันทึกไม่สำเร็จ ข้อมูลยังอยู่ ลองอีกครั้ง")
-                                }
-                            },
-                            onDiscard = { model.discard(); nav.popBackStack("home", false) },
-                        )
+                        onWorkoutStart()
+                        model.start(day)
+                        nav.popBackStack("home", false)
                     }
                 }
                 composable("exercise/{index}") { entry ->
                     val index = entry.arguments?.getString("index")?.toIntOrNull() ?: 0
+                    val bpm by rememberHeartRate()
                     workout?.takeIf { index in it.exercises.indices }?.let { w ->
                         ExerciseScreen(
-                            w, index,
+                            w, index, bpm,
                             onLog = { kg, reps -> model.logSet(index, kg, reps) },
                             onUndo = { model.undoSet(index) },
                             onAdjustRest = model::adjustRest,
@@ -133,65 +159,195 @@ private fun ListScreen(content: ScalingLazyListScope.() -> Unit) {
 }
 
 @Composable
-fun SignInScreen(configured: Boolean, onSignIn: () -> Unit) = ListScreen {
-    item { ListHeader { Text("กินดี") } }
-    if (configured) {
-        item { Text("ใช้บัญชี Google เดียวกับบนมือถือ", textAlign = TextAlign.Center) }
-        item { Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) { Text("เข้าสู่ระบบด้วย Google") } }
-    } else {
-        item { Text("ยังไม่ได้ใส่ google-services.json ตอนสร้างแอป ดูขั้นตอนใน android/README.md", textAlign = TextAlign.Center) }
+fun SignInScreen(configured: Boolean, onSignIn: () -> Unit) = ScreenScaffold {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    ) {
+        Icon(painterResource(R.drawable.ic_workout), contentDescription = null, tint = Violet, modifier = Modifier.size(38.dp))
+        Text("KIN DEE • WORKOUT", color = Violet, style = MaterialTheme.typography.titleSmall)
+        if (configured) {
+            Text("ใช้บัญชี Google เดียวกับบนมือถือ", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Row(
+                Modifier.clip(CircleShape).background(Color(0xFFF1EAFF)).clickable(onClick = onSignIn)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(painterResource(R.drawable.ic_google), contentDescription = null, modifier = Modifier.size(18.dp))
+                Text("เข้าสู่ระบบด้วย Google", color = Color(0xFF1C1033), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+        } else {
+            Text(
+                "ยังไม่ได้ใส่ google-services.json ตอนสร้างแอป ดูขั้นตอนใน android/README.md",
+                style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** Water, and one swipe to the left, today's programme. */
+@Composable
+fun HomeScreen(startPage: Int, water: @Composable () -> Unit, program: @Composable () -> Unit) {
+    val pages = rememberPagerState(initialPage = startPage) { 2 }
+    HorizontalPagerScaffold(pagerState = pages) {
+        HorizontalPager(state = pages) { page ->
+            AnimatedPage(page, pages) { if (page == PAGE_WATER) water() else program() }
+        }
     }
 }
 
 @Composable
-fun HomeScreen(
+fun WaterScreen(cloud: CloudState, onWater: (Int) -> Unit, onUndo: () -> Unit) = ScreenScaffold {
+    val goal = cloud.plan?.waterGoalMl?.takeIf { it > 0 }
+    Column(
+        Modifier.fillMaxSize().padding(top = 22.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("น้ำดื่มวันนี้", style = MaterialTheme.typography.titleSmall)
+        Box(Modifier.size(82.dp), contentAlignment = Alignment.Center) {
+            WaterGauge(if (goal == null) 0f else cloud.waterMl.toFloat() / goal, Modifier.fillMaxSize())
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(painterResource(R.drawable.ic_drop), contentDescription = null, tint = Water, modifier = Modifier.size(13.dp))
+                Text(formatThousands(cloud.waterMl), style = MaterialTheme.typography.titleMedium)
+                Text("/ ${goal?.let(::formatThousands) ?: "–"} ml", style = MaterialTheme.typography.bodyExtraSmall)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(250, 500).forEach { ml ->
+                Pill("+$ml ml", color = Color(0xFFBFE1FF), fill = Color(0xFF14293B), outline = Color(0xFF2F5B7E), padV = 10.dp) { onWater(ml) }
+            }
+        }
+        Pill("ยกเลิกแก้วล่าสุด", icon = R.drawable.ic_undo, color = Color(0xFFD5C7FF), fill = Color.Transparent, padV = 4.dp,
+            style = MaterialTheme.typography.labelSmall, onClick = onUndo)
+        when {
+            cloud.error != null -> Text(
+                cloud.error, Modifier.padding(horizontal = 48.dp), color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyExtraSmall, textAlign = TextAlign.Center, maxLines = 2,
+            )
+            goal != null -> Text("เป้าหมาย ${cloud.waterMl * 100 / goal}%", color = Muted, style = MaterialTheme.typography.bodyExtraSmall)
+        }
+    }
+}
+
+/** Today's exercises before the workout, and the workout itself once it has started. */
+@Composable
+fun ProgramScreen(
     cloud: CloudState,
     workout: Workout?,
     today: Int,
-    onWater: (Int) -> Unit,
-    onUndoWater: () -> Unit,
-    onDay: (PlanDay) -> Unit,
-    onResume: () -> Unit,
+    onStart: (PlanDay, Int) -> Unit,
+    onExercise: (Int) -> Unit,
+    onFinish: () -> Unit,
+    onDiscard: () -> Unit,
     onOtherDays: () -> Unit,
     onSignOut: () -> Unit,
-) = ListScreen {
-    val day = cloud.plan?.day(today)
-    cloud.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) } }
-    item { ListHeader { Text("น้ำ ${cloud.waterMl} / ${cloud.plan?.waterGoalMl ?: "–"} ml") } }
-    item {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(250, 500).forEach { ml ->
-                FilledTonalButton(onClick = { onWater(ml) }, modifier = Modifier.weight(1f)) {
-                    Text("+$ml", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+) {
+    val day = cloud.plan?.day(today)?.takeIf { it.exercises.isNotEmpty() }
+    val exercises = workout?.exercises ?: day?.exercises.orEmpty().map { ExerciseLog(it) }
+    var confirmDiscard by remember(workout?.startedAt) { mutableStateOf(false) }
+    var saving by remember(workout?.startedAt) { mutableStateOf(false) }
+    // Saving failed if the workout is still here; allow another try.
+    LaunchedEffect(saving) { if (saving) { delay(6_000); saving = false } }
+
+    val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    Box(Modifier.fillMaxSize()) {
+        ProgramList(list, startButton = workout == null && day != null) {
+            if (exercises.isEmpty()) {
+                item { ListHeader { Text("โปรแกรมวันนี้") } }
+                item {
+                    Text(
+                        cloud.error ?: when {
+                            !cloud.planLoaded -> "กำลังโหลดแผน…"
+                            cloud.plan?.days.isNullOrEmpty() -> "ยังไม่มีแผน สร้างแผนในแอปกินดีบนมือถือก่อน"
+                            else -> "วันนี้ไม่มีท่าเวทในแผน"
+                        },
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            (workout?.theme ?: day?.theme).orEmpty().ifBlank { "ยกเวท" },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        val done = exercises.count { it.done }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_workout), contentDescription = null, tint = Violet, modifier = Modifier.size(14.dp))
+                            Bar(done.toFloat() / exercises.size, Modifier.width(70.dp).height(5.dp))
+                            Text("$done จาก ${exercises.size} ท่า", color = Muted, style = MaterialTheme.typography.bodyExtraSmall)
+                        }
+                    }
+                }
+                itemsIndexed(exercises) { i, ex ->
+                    ExerciseRow(ex) { if (workout != null) onExercise(i) else day?.let { onStart(it, i) } }
                 }
             }
+            if (workout != null) {
+                if (workout.setCount > 0) item {
+                    Pill(
+                        "จบและบันทึก ${workout.setCount} เซ็ต", Modifier.fillMaxWidth(), icon = R.drawable.ic_check,
+                        color = Color(0xFF1C1033), fill = Violet, padV = 14.dp,
+                    ) { if (!saving) { saving = true; onFinish() } }
+                }
+                item {
+                    // Two taps: this throws away sets that exist nowhere else.
+                    Pill(if (confirmDiscard) "แตะอีกครั้งเพื่อทิ้ง" else "ทิ้ง ไม่บันทึก", fill = Color.Transparent, color = Muted) {
+                        if (confirmDiscard || workout.setCount == 0) onDiscard() else confirmDiscard = true
+                    }
+                }
+            } else {
+                if (cloud.plan?.days.orEmpty().any { it.exercises.isNotEmpty() }) {
+                    item { Pill("เลือกแผนวันอื่น", onClick = onOtherDays) }
+                }
+                item { Pill("ออกจากระบบ", fill = Color.Transparent, color = Muted, onClick = onSignOut) }
+            }
+        }
+        // Not used for "finish": always under the thumb, it would be pressed by accident.
+        if (workout == null && day != null) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(START_BUTTON)
+                    .background(Color(0xFF4B3F6B)).clickable { onStart(day, 0) }.padding(top = 9.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) { Text("เริ่มยกเวท", style = MaterialTheme.typography.labelMedium) }
         }
     }
-    item { CompactButton(onClick = onUndoWater, colors = ButtonDefaults.outlinedButtonColors()) { Text("ยกเลิกแก้วล่าสุด") } }
-    item { ListHeader { Text("ยกเวท") } }
-    when {
-        workout != null -> item {
-            Button(
-                onClick = onResume,
-                modifier = Modifier.fillMaxWidth(),
-                secondaryLabel = { Text("${workout.setCount} เซ็ตแล้ว") },
-            ) { Text("ทำต่อ") }
-        }
-        day != null && day.exercises.isNotEmpty() -> item {
-            Button(
-                onClick = { onDay(day) },
-                modifier = Modifier.fillMaxWidth(),
-                secondaryLabel = { Text("${day.theme} · ${day.exercises.size} ท่า", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            ) { Text("เริ่มท่าวันนี้") }
-        }
-        !cloud.planLoaded -> item { Text("กำลังโหลดแผน…") }
-        cloud.plan?.days.isNullOrEmpty() -> item { Text("ยังไม่มีแผน สร้างแผนในแอปกินดีบนมือถือก่อน", textAlign = TextAlign.Center) }
-        else -> item { Text("วันนี้ไม่มีท่าเวทในแผน", textAlign = TextAlign.Center) }
+}
+
+private val START_BUTTON = 46.dp
+
+/** Starts right under the clock, and can be scrolled clear of the start button. */
+@Composable
+private fun ProgramList(state: ScalingLazyListState, startButton: Boolean, content: ScalingLazyListScope.() -> Unit) =
+    ScreenScaffold(scrollState = state) {
+        ScalingLazyColumn(
+            state = state, modifier = Modifier.fillMaxSize(), autoCentering = null,
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 24.dp, bottom = if (startButton) START_BUTTON + 24.dp else 44.dp),
+            content = content,
+        )
     }
-    if (workout == null && cloud.plan?.days.orEmpty().any { it.exercises.isNotEmpty() }) {
-        item { OutlinedButton(onClick = onOtherDays, modifier = Modifier.fillMaxWidth()) { Text("เลือกแผนวันอื่น") } }
+
+@Composable
+private fun ExerciseRow(ex: ExerciseLog, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Tile).clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 6.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Text(ex.plan.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+        Text("เซ็ต ${ex.sets.size}/${ex.plan.sets} • ${ex.plan.reps} ครั้ง", color = Muted, style = MaterialTheme.typography.bodyExtraSmall)
     }
-    item { CompactButton(onClick = onSignOut, colors = ButtonDefaults.childButtonColors()) { Text("ออกจากระบบ") } }
+    if (ex.done) Icon(painterResource(R.drawable.ic_check), contentDescription = "ครบแล้ว", tint = Violet, modifier = Modifier.size(18.dp))
+    else Bar(ex.sets.size.toFloat() / ex.plan.sets, Modifier.width(26.dp).height(7.dp))
 }
 
 @Composable
@@ -207,42 +363,10 @@ fun DaysScreen(days: List<PlanDay>, onDay: (PlanDay) -> Unit) = ListScreen {
 }
 
 @Composable
-fun WorkoutScreen(workout: Workout, onExercise: (Int) -> Unit, onFinish: () -> Unit, onDiscard: () -> Unit) {
-    var confirmDiscard by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    ListScreen {
-        item { ListHeader { Text(workout.theme.ifBlank { "ยกเวท" }, maxLines = 2, textAlign = TextAlign.Center) } }
-        itemsIndexed(workout.exercises) { i, ex ->
-            val done = ex.sets.size >= ex.plan.sets
-            FilledTonalButton(
-                onClick = { onExercise(i) },
-                modifier = Modifier.fillMaxWidth(),
-                secondaryLabel = { Text("${ex.sets.size}/${ex.plan.sets} เซ็ต · ${ex.plan.reps} ครั้ง" + if (done) " ✓" else "") },
-            ) { Text(ex.plan.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        }
-        if (workout.setCount > 0) {
-            item {
-                Button(onClick = { if (!saving) { saving = true; onFinish() } }, modifier = Modifier.fillMaxWidth()) {
-                    Text("จบและบันทึก ${workout.setCount} เซ็ต")
-                }
-            }
-        }
-        item {
-            // Two taps: this throws away sets that exist nowhere else.
-            CompactButton(
-                onClick = { if (confirmDiscard || workout.setCount == 0) onDiscard() else confirmDiscard = true },
-                colors = ButtonDefaults.outlinedButtonColors(),
-            ) { Text(if (confirmDiscard) "แตะอีกครั้งเพื่อทิ้ง" else "ทิ้ง ไม่บันทึก") }
-        }
-    }
-    // Saving failed if the workout is still here; allow another try.
-    LaunchedEffect(saving) { if (saving) { delay(6_000); saving = false } }
-}
-
-@Composable
 fun ExerciseScreen(
     workout: Workout,
     index: Int,
+    bpm: Int?,
     onLog: (Double, Int) -> Unit,
     onUndo: () -> Unit,
     onAdjustRest: (Int) -> Unit,
@@ -259,13 +383,14 @@ fun ExerciseScreen(
     if (workout.restLeftMs(now) > 0) {
         RestScreen(workout, index, now, onAdjustRest, onSkipRest, onUndo)
     } else {
-        SetScreen(workout, index, onLog)
+        SetScreen(workout, index, bpm, onLog)
     }
 }
 
 @Composable
-private fun SetScreen(workout: Workout, index: Int, onLog: (Double, Int) -> Unit) {
+private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, Int) -> Unit) {
     val ex = workout.exercises[index]
+    val number = ex.sets.size + 1
     val start = workout.prefill(index)
     // Keyed on the set number, so each new set starts from the one before it.
     var kg by rememberSaveable(index, ex.sets.size) { mutableDoubleStateOf(start.first) }
@@ -294,14 +419,18 @@ private fun SetScreen(workout: Workout, index: Int, onLog: (Double, Int) -> Unit
                 }
                 .focusRequester(focus)
                 .focusable()
-                .padding(horizontal = 14.dp, vertical = 22.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(Modifier.padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(ex.plan.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text("เซ็ต ${ex.sets.size + 1} จาก ${ex.plan.sets}", style = MaterialTheme.typography.labelSmall)
-            }
+            Text(
+                ex.plan.name, Modifier.padding(horizontal = 26.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
+            )
+            Pill(
+                if (ex.done) "เซ็ต $number (แผน ${ex.plan.sets})" else "เซ็ต $number จาก ${ex.plan.sets}",
+                color = Color(0xFFD5C7FF), style = MaterialTheme.typography.labelSmall, padH = 10.dp, padV = 3.dp,
+            )
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -309,12 +438,26 @@ private fun SetScreen(workout: Workout, index: Int, onLog: (Double, Int) -> Unit
             ) {
                 StepButton("−") { step(up = false, bezel = false) }
                 Value(formatWeight(kg), "kg", !editReps) { editReps = false }
+                Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF4A4458)))
                 Value(reps.toString(), "ครั้ง", editReps) { editReps = true }
                 StepButton("+") { step(up = true, bezel = false) }
             }
-            Button(onClick = { onLog(kg, reps) }, modifier = Modifier.width(130.dp)) {
-                Text("จบเซ็ต", Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            // Keeps its place while there is no reading, so nothing moves under the finger.
+            Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
+                bpm?.let {
+                    Pill(
+                        "$it BPM", icon = R.drawable.ic_heart, color = Pulse, fill = Color(0xFF3A1A20),
+                        style = MaterialTheme.typography.labelSmall, padH = 8.dp, padV = 3.dp,
+                    )
+                }
             }
+            Pill(
+                "จบเซ็ต (เซ็ต $number)", icon = R.drawable.ic_check, color = Color(0xFF1C1033), fill = Violet, padH = 18.dp, padV = 11.dp,
+            ) { onLog(kg, reps) }
+            Text(
+                if (ex.volumeKg > 0) "รวม ${formatThousands(ex.volumeKg.roundToInt())} kg" else " ",
+                color = Muted, style = MaterialTheme.typography.bodyExtraSmall,
+            )
         }
     }
 }
@@ -322,16 +465,17 @@ private fun SetScreen(workout: Workout, index: Int, onLog: (Double, Int) -> Unit
 private const val BEZEL_STEP_PX = 48f
 
 @Composable
-private fun StepButton(label: String, onClick: () -> Unit) {
-    CompactButton(onClick = onClick, colors = ButtonDefaults.filledTonalButtonColors()) { Text(label) }
-}
+private fun StepButton(label: String, onClick: () -> Unit) = Box(
+    Modifier.size(38.dp).clip(CircleShape).background(Tile).clickable(onClick = onClick),
+    contentAlignment = Alignment.Center,
+) { Text(label, color = Violet, style = MaterialTheme.typography.titleLarge) }
 
+/** The violet one is the one the buttons and the bezel change. */
 @Composable
 private fun Value(value: String, unit: String, selected: Boolean, onClick: () -> Unit) {
-    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.clickable(onClick = onClick).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, color = color, maxLines = 1, style = MaterialTheme.typography.numeralSmall)
-        Text(unit, color = color, style = MaterialTheme.typography.labelSmall)
+        Text(value, color = if (selected) Violet else Color.White, maxLines = 1, style = MaterialTheme.typography.numeralSmall)
+        Text(unit, color = if (selected) Violet else Muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -341,24 +485,37 @@ private fun RestScreen(
     onAdjust: (Int) -> Unit, onSkip: () -> Unit, onUndo: () -> Unit,
 ) {
     val ex = workout.exercises[index]
-    val last = ex.sets.lastOrNull()
     val left = workout.restLeftMs(now)
     val total = maxOf(ex.plan.restSec * 1000L, left)
-    ScreenScaffold {
+    val (kg, reps) = workout.prefill(index)
+    val weight = if (kg > 0) "${formatWeight(kg)} kg" else formatWeight(kg)
+    // No clock here: its place is taken by what comes next.
+    ScreenScaffold(timeText = {}) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(progress = { left.toFloat() / total }, strokeWidth = 5.dp, modifier = Modifier.fillMaxSize())
-            Column(Modifier.padding(top = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            RestRing(left.toFloat() / total, Modifier.fillMaxSize())
+            CurvedLayout(Modifier.fillMaxSize().padding(11.dp)) {
+                basicCurvedText(
+                    if (ex.done) "ครบ ${ex.plan.sets} เซ็ตแล้ว" else "ถัดไป: เซ็ต ${ex.sets.size + 1} ($weight × $reps)",
+                    CurvedTextStyle(fontSize = 11.sp, color = Muted),
+                )
+            }
+            Column(
+                Modifier.padding(top = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text("พักระหว่างเซ็ต", style = MaterialTheme.typography.labelMedium)
                 Text(formatRest(left), style = MaterialTheme.typography.numeralLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StepButton("−15") { onAdjust(-15) }
-                    StepButton("+15") { onAdjust(15) }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val edge = Color(0xFF4A4458)
+                    Pill("−15s", outline = edge, padH = 9.dp, padV = 9.dp) { onAdjust(-15) }
+                    Pill("ข้ามพัก", color = Color(0xFFD5C7FF), outline = edge, padH = 9.dp, padV = 9.dp, onClick = onSkip)
+                    Pill("+15s", outline = edge, padH = 9.dp, padV = 9.dp) { onAdjust(15) }
                 }
-                CompactButton(onClick = onSkip) { Text("ข้ามพัก") }
-                last?.let {
-                    Text(
-                        "ลบ ${formatWeight(it.weight)} × ${it.reps}",
-                        Modifier.clickable(onClick = onUndo).padding(4.dp),
-                        style = MaterialTheme.typography.labelSmall,
+                if (ex.sets.isNotEmpty()) {
+                    Pill(
+                        "ลบเซ็ตนี้", icon = R.drawable.ic_undo, color = Muted, fill = Color.Transparent,
+                        style = MaterialTheme.typography.labelSmall, onClick = onUndo,
                     )
                 }
             }

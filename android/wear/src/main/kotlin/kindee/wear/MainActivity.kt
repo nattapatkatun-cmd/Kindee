@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: MainViewModel by viewModels()
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,8 +22,8 @@ class MainActivity : ComponentActivity() {
             KindeeWearApp(
                 model = model,
                 onSignIn = ::signIn,
-                // Without it there is no shortcut on the watch face; the rest alarm still vibrates.
-                onWorkoutStart = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                // Both optional: refused, there is no shortcut on the watch face or no pulse shown.
+                onWorkoutStart = { askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS, HEART_RATE_PERMISSION)) },
                 toast = ::toast,
             )
         }

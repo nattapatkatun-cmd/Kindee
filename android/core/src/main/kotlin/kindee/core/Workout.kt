@@ -7,7 +7,10 @@ import kotlinx.serialization.Serializable
 data class LoggedSet(val weight: Double, val reps: Int, val at: Long)
 
 @Serializable
-data class ExerciseLog(val plan: PlanExercise, val sets: List<LoggedSet> = emptyList())
+data class ExerciseLog(val plan: PlanExercise, val sets: List<LoggedSet> = emptyList()) {
+    val done: Boolean get() = sets.size >= plan.sets
+    val volumeKg: Double get() = sets.sumOf { it.weight * it.reps }
+}
 
 /**
  * A workout in progress. Immutable and serialisable: every change is saved to disk, so a
@@ -96,6 +99,8 @@ fun formatWeight(kg: Double): String = when {
     kg % 1.0 == 0.0 -> kg.toInt().toString()
     else -> kg.toString()
 }
+
+fun formatThousands(n: Int): String = "%,d".format(java.util.Locale.US, n)
 
 /** Rounded up, so the display reaches 0:00 exactly when the watch vibrates. */
 fun formatRest(ms: Long): String {

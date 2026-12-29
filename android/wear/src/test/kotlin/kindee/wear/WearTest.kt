@@ -9,6 +9,8 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.VibratorManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -18,6 +20,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
@@ -37,6 +43,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.SensorEventBuilder
 
 // 480 × 480 px round, the panel of a Galaxy Watch Ultra.
 @RunWith(RobolectricTestRunner::class)
@@ -50,6 +58,7 @@ class WearTest {
         listOf(
             PlanExercise("bench-press", "Bench Press", 3, 8, 120, 62.5, 8),
             PlanExercise("incline", "Incline Dumbbell Bench Press", 3, 10, 120, 22.0, 10),
+            PlanExercise("pushdown", "Triceps Pushdown", 3, 12, 75, 20.0, 12),
             PlanExercise(null, "Zottman Wrist Roller", 2, 12, 75),
         ),
     )
@@ -59,7 +68,7 @@ class WearTest {
     )
 
     private fun show(name: String, content: @Composable () -> Unit) {
-        compose.setContent { MaterialTheme { AppScaffold { content() } } }
+        compose.setContent { MaterialTheme(colorScheme = KindeeColors) { AppScaffold { content() } } }
         shot(name)
     }
 
@@ -77,24 +86,50 @@ class WearTest {
 
     @Test fun signIn() = show("1-signin") { SignInScreen(true) {} }
 
-    @Test fun home() {
+    @Test fun waterButtonsAddWhatTheySay() {
         val drunk = mutableListOf<Int>()
-        show("2-home") { HomeScreen(cloud, null, 0, { drunk += it }, {}, {}, {}, {}, {}) }
-        compose.onNodeWithText("+250").performClick()
-        compose.onNodeWithText("+500").performClick()
+        show("2-water") { WaterScreen(cloud, { drunk += it }, {}) }
+        compose.onNodeWithText("+250 ml").performClick()
+        compose.onNodeWithText("+500 ml").performClick()
         assertEquals(listOf(250, 500), drunk)
+        compose.onNodeWithText("เป้าหมาย 46%").assertExists()
     }
 
-    @Test fun workoutList() = show("3-workout") {
-        WorkoutScreen(Workout.start(push, 0).logSet(0, 62.5, 8, 0), {}, {}, {})
+    @Test fun programStartsFromTheButtonOrFromAnExercise() {
+        val started = mutableListOf<Int>()
+        show("3-program") { HomeScreen(1, {}) { Program(null, onStart = { day, i -> assertEquals(push, day); started += i }) } }
+        compose.onNodeWithText("เริ่มยกเวท").performClick()
+        compose.onNodeWithText("Incline Dumbbell Bench Press").performClick()
+        assertEquals(listOf(0, 1), started)
     }
+
+    @Test fun programDuringAWorkout() {
+        var w = Workout.start(push, 0)
+        repeat(3) { w = w.logSet(0, 62.5, 8, 0) }
+        val opened = mutableListOf<Int>()
+        var finished = 0
+        show("7-in-progress") { HomeScreen(1, {}) { Program(w.logSet(1, 22.0, 10, 0), onExercise = { opened += it }, onFinish = { finished++ }) } }
+        compose.onNodeWithText("1 จาก 4 ท่า").assertExists()
+        compose.onNodeWithText("เริ่มยกเวท").assertDoesNotExist()
+        repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }
+        compose.onNodeWithText("จบและบันทึก 4 เซ็ต").performClick()
+        assertEquals(1, finished)
+        shot("8-finish")
+        repeat(3) { compose.onRoot().performTouchInput { swipeDown() } }
+        compose.onNodeWithText("Incline Dumbbell Bench Press").performClick()
+        assertEquals(listOf(1), opened)
+    }
+
+    @Composable
+    private fun Program(w: Workout?, onStart: (PlanDay, Int) -> Unit = { _, _ -> }, onExercise: (Int) -> Unit = {}, onFinish: () -> Unit = {}) =
+        ProgramScreen(cloud, w, 0, onStart, onExercise, onFinish, {}, {}, {})
 
     @Test fun setThenRestThenNextSet() {
         var w by mutableStateOf(Workout.start(push, 0))
         compose.mainClock.autoAdvance = true
         show("4-set") {
             ExerciseScreen(
-                w, 0,
+                w, 0, 124,
                 onLog = { kg, reps -> w = w.logSet(0, kg, reps, System.currentTimeMillis()) },
                 onUndo = { w = w.undoSet(0) },
                 onAdjustRest = { w = w.adjustRest(it, System.currentTimeMillis()) },
@@ -105,7 +140,7 @@ class WearTest {
         compose.onNodeWithText("8").performClick()          // now editing reps
         compose.onNodeWithText("−").performClick()          // 8 → 7
         compose.mainClock.autoAdvance = false               // the countdown never goes idle
-        compose.onNodeWithText("จบเซ็ต").performClick()
+        compose.onNodeWithText("จบเซ็ต (เซ็ต 1)").performClick()
         compose.mainClock.advanceTimeBy(100)
         assertEquals(65.0 to 7, w.exercises[0].sets.single().let { it.weight to it.reps })
         shot("5-rest")
@@ -113,7 +148,34 @@ class WearTest {
         compose.mainClock.autoAdvance = true
         compose.onNodeWithText("เซ็ต 2 จาก 3").assertExists()
         compose.onNodeWithText("65").assertExists()
+        compose.onNodeWithText("รวม 455 kg").assertExists()
         shot("6-next-set")
+    }
+
+    @Test fun pulseIsReadOnlyWithPermissionAndSkinContact() {
+        val sensors = shadowOf(app.getSystemService(SensorManager::class.java))
+        val sensor = ShadowSensor.newInstance(Sensor.TYPE_HEART_RATE)
+        sensors.addSensor(sensor)
+        var allowed by mutableStateOf(false)
+        var bpm: Int? = null
+        compose.setContent { if (allowed) bpm = rememberHeartRate().value else rememberHeartRate() }
+        compose.waitForIdle()
+        assertEquals("refused: the sensor is left alone", 0, sensors.listeners.size)
+
+        shadowOf(app).grantPermissions(HEART_RATE_PERMISSION)
+        allowed = true
+        compose.waitForIdle()
+        fun reading(value: Float, accuracy: Int): Int? {
+            val e = SensorEventBuilder.newBuilder().setSensor(sensor).setValues(floatArrayOf(value)).build()
+            e.accuracy = accuracy
+            sensors.sendSensorEventToListeners(e)
+            compose.waitForIdle()
+            return bpm
+        }
+        assertEquals(124, reading(123.6f, SensorManager.SENSOR_STATUS_ACCURACY_HIGH))
+        assertNull(reading(80f, SensorManager.SENSOR_STATUS_NO_CONTACT))
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        assertEquals("not on screen: the sensor is off", 0, sensors.listeners.size)
     }
 
     @Test fun aWorkoutSurvivesTheAppBeingClosedAndItsRestAlarmIsSet() {

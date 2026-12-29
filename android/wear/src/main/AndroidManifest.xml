@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The end of a rest has to vibrate on time with the screen off. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Live pulse on the set screen. Wear OS 6 replaced the first with the second. -->
+    <uses-permission android:name="android.permission.BODY_SENSORS" android:maxSdkVersion="35" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-feature android:name="android.hardware.sensor.heartrate" android:required="false" />
 
     <application
         android:name=".KindeeApp"
