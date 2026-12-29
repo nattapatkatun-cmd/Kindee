@@ -41,6 +41,14 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <!-- The browser helper enables or disables this on every launch; without it Kindee crashes. -->
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
+            android:exported="false">
+            <meta-data
+                android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL"
+                android:value="https://nattapatkatun-cmd.github.io/Kindee/" />
+        </activity>
         <!-- A task of its own: a shortcut clears its task first, which would close an open Kindee. -->
         <activity
             android:name=".MainActivity"
