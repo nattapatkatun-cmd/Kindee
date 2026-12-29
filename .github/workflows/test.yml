@@ -68,6 +68,14 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Test and build the Wear OS app
+      # Maven Central sometimes answers 429 (too many requests) to a shared runner. Only that is
+      # retried; a failing test or build is not.
+      - name: Test and build the watch and phone apps
         working-directory: android
-        run: ./gradlew :core:test :wear:testDebugUnitTest :wear:assembleDebug
+        run: |
+          set -o pipefail
+          for wait in 60 120 0; do
+            ./gradlew :core:test :wear:testDebugUnitTest :wear:assembleDebug :phone:testDebugUnitTest :phone:assembleDebug 2>&1 | tee build.log && exit 0
+            grep -q 'status code 429' build.log && [ "$wait" -gt 0 ] || exit 1
+            sleep "$wait"
+          done

@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.lifecycleScope
+import kindee.shared.googleIdToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 

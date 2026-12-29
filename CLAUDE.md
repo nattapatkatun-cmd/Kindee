@@ -8,7 +8,7 @@ style preferences; each one is here because ignoring it has already shipped a bu
 `index.html` is the entire app: ~12,000 lines, one file, no build step, no modules, no
 framework. Everything shares one global scope at runtime across a few `<script>` blocks.
 `worker/worker.js` is a Cloudflare Worker that proxies Gemini and holds the API keys.
-`android/` is the Wear OS app (Kotlin), built separately; `android/README.md` has the setup.
+`android/` is the Wear OS app and a small phone app for Health Connect (Kotlin), built separately; `android/README.md` has the setup.
 
 State lives in `localStorage` under `gd_*` keys, mirrored to Firebase when signed in.
 
@@ -116,12 +116,16 @@ next load silently reverts it.
 total makes each overwrite the other. Read it with `getWaterForDate()`; `gd_water_log` holds only
 the totals from before and must not be written. Any local change must bump `_waterRev`.
 
+**An automatic RHR is only compared with automatic ones.** The phone app estimates it awake; typed values
+come from a wearable's night. They differ by several bpm, so baselines and trends must filter by
+`rhrKind()`, or switching source reads as a fever.
+
 **The watch sends raw sets; this app does the maths.** Sessions arrive in `watchSessions` and are
 imported by `applyWatchSession()` with ids derived from the session id, so importing twice is
 harmless. Call `publishWatchPlan()` after anything that changes the plan or the strength log.
 Document shapes are in `WATCH.md`; change it together with the code
 and `test/fixtures/watch/`, which both sides' tests read. The watch app is tested with
-`cd android && ./gradlew :core:test :wear:testDebugUnitTest`.
+`cd android && ./gradlew :core:test :wear:testDebugUnitTest :phone:testDebugUnitTest`.
 
 **AI output is never trusted for numbers the app can compute.** The sleep score is
 recomputed and overwrites whatever the model returned. Prompts must not ask the model to

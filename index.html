@@ -2341,6 +2341,9 @@ function buildFB(db, storage) {
     // Inbox: weight sessions finished on the watch, removed once turned into log rows here.
     loadWatchSessions: function(){ return uref().collection('watchSessions').get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}); }); },
     delWatchSession: function(id){ return uref().collection('watchSessions').doc(String(id)).delete(); },
+    loadHealthDays: function(sinceDate){ return uref().collection('healthDays').where('date','>=',sinceDate).get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}); }); },
+    // Merged: the phone app owns the other fields.
+    saveHealthDay: function(d){ return uref().collection('healthDays').doc(d.id).set({ date: d.id, weightNo: d.weightNo }, { merge: true }); },
     loadPhotoMetas: function(){ return uref().collection('photoMeta').get().then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){return a.id-b.id;}); }); },
     delPhotoMeta: function(id){ return uref().collection('photoMeta').doc(String(id)).delete(); },
     saveSleepLogEntry: function(rec){ return uref().collection('sleepLog').doc(String(rec.date)).set(rec); },
@@ -2557,6 +2560,7 @@ function _fbQueueOp(item) {
     case 'strength': return save ? FB.saveStrengthEntry(d) : del ? FB.delStrengthEntry(d) : null;
     case 'water':    return save ? FB.saveWaterEvent(d) : del ? FB.delWaterEvent(d) : null;
     case 'watchSession': return del ? FB.delWatchSession(d) : null;
+    case 'healthDay': return save ? FB.saveHealthDay(d) : null;
     case 'setting':  return save ? FB.saveSetting(d.key, d.v) : null;
   }
   return null;
@@ -5664,8 +5668,8 @@ function detectAnomalies() {
 
   // Flag 1: RHR spike — today's RHR vs the rolling personal baseline (see below)
   var allRhr = [];
-  sleepLog.filter(function(s){ return days.indexOf(s.date) >= 0 && s.rhr; }).forEach(function(s){ allRhr.push({date:s.date, rhr:parseFloat(s.rhr)}); });
-  if (!sleepLog.length && sd && sd.rhr && days.indexOf(sd.date) >= 0) allRhr.push({date:sd.date, rhr:parseFloat(sd.rhr)});
+  sleepLog.filter(function(s){ return days.indexOf(s.date) >= 0 && s.rhr; }).forEach(function(s){ allRhr.push({date:s.date, rhr:parseFloat(s.rhr), kind:rhrKind(s)}); });
+  if (!sleepLog.length && sd && sd.rhr && days.indexOf(sd.date) >= 0) allRhr.push({date:sd.date, rhr:parseFloat(sd.rhr), kind:rhrKind(sd)});
   // Grade today's RHR against the SAME rolling baseline the sleep score's Physio pillar uses,
   // so the two can't disagree about whether it is elevated (this card used a 7-day window while
   // Physio used the 30-day baseline — the same morning could read "สูงผิดปกติ" here and a
@@ -5674,11 +5678,11 @@ function detectAnomalies() {
   var todayRhrRow = allRhr.filter(function(x){ return x.date === today; })[0];
   if (todayRhrRow) todayRhrVal = todayRhrRow.rhr;
   if (todayRhrVal) {
-    var rhrBaseAnom = (typeof computeAutoRHRBaseline === 'function') ? computeAutoRHRBaseline(today) : null;
+    var rhrBaseAnom = (typeof computeAutoRHRBaseline === 'function') ? computeAutoRHRBaseline(today, todayRhrRow.kind) : null;
     var rhrBaseVal = (rhrBaseAnom && rhrBaseAnom.value) ? rhrBaseAnom.value : null;
     var rhrBaseLabel = rhrBaseAnom ? ('baseline ' + rhrBaseAnom.nights + ' คืนล่าสุด') : null;
     if (rhrBaseVal === null) {
-      var pastRhr = allRhr.filter(function(x){ return x.date !== today; });
+      var pastRhr = allRhr.filter(function(x){ return x.date !== today && x.kind === todayRhrRow.kind; });
       if (pastRhr.length >= 2) {
         rhrBaseVal = pastRhr.reduce(function(a,x){ return a+x.rhr; },0) / pastRhr.length;
         rhrBaseLabel = '7-วันเฉลี่ย';
@@ -6308,13 +6312,13 @@ function renderCorrelations() {
     var burn=dw.reduce(function(s,w){return s+(parseFloat(w.calories_burned)||0);},0);
     var wEntry=weights.filter(function(w){return w.date===date;});
     var weight=wEntry.length?parseFloat(wEntry[wEntry.length-1].weight):null;
-    var hrv=null,rhr=null;
-    if(slLog2.length){var se=slLog2.filter(function(s){return s.date===date;});if(se.length){hrv=parseFloat(se[0].hrv)||null;rhr=parseFloat(se[0].rhr)||null;}}
-    else if(sd3&&sd3.date===date){hrv=parseFloat(sd3.hrv)||null;rhr=parseFloat(sd3.rhr)||null;}
+    var hrv=null,rhr=null,rhrK=null;
+    if(slLog2.length){var se=slLog2.filter(function(s){return s.date===date;});if(se.length){hrv=parseFloat(se[0].hrv)||null;rhr=parseFloat(se[0].rhr)||null;rhrK=rhrKind(se[0]);}}
+    else if(sd3&&sd3.date===date){hrv=parseFloat(sd3.hrv)||null;rhr=parseFloat(sd3.rhr)||null;rhrK=rhrKind(sd3);}
     // NEAT for this date — shared 'gd_steps' store via getNeatCalForDate()
     // (dedups session steps; old code read a nonexistent 'gd_steps_<date>' key)
     var neatCalC=(typeof getNeatCalForDate==='function')?getNeatCalForDate(date):0;
-    dayData[date]={intake:intake,sodium:sodium,protein:protein,strain:burn,credBurn:creditedBurnSum(dw),neatCal:neatCalC,weight:weight,hrv:hrv,rhr:rhr,hasMeal:intake>0};
+    dayData[date]={intake:intake,sodium:sodium,protein:protein,strain:burn,credBurn:creditedBurnSum(dw),neatCal:neatCalC,weight:weight,hrv:hrv,rhr:rhr,rhrKind:rhrK,hasMeal:intake>0};
   });
   var findings=[];
   // P1 sodium→weight
@@ -6333,7 +6337,8 @@ function renderCorrelations() {
   var surp=days.filter(function(d){return dayData[d].hasMeal&&dayData[d].intake>goalCalForDay(d)+200;});
   if(surp.length>=3){var wu=0,ch3=0;surp.forEach(function(d){var ni=days.indexOf(d)+1;if(ni>=days.length)return;var nx=days[ni];if(dayData[d].weight!==null&&dayData[nx].weight!==null){ch3++;if(dayData[nx].weight>dayData[d].weight)wu++;}});if(ch3>=2){var p4=Math.round(wu/ch3*100);findings.push({icon:'⚖️',color:p4>=60?'var(--red)':'var(--green)',text:'กินเกินเป้า >200 kcal → น้ำหนักขึ้นวันถัดไป '+p4+'% ('+ch3+' ครั้งที่ตรวจได้)'});}}
   // P5 RHR trend
-  var rhrD=days.map(function(d){return dayData[d].rhr;}).filter(function(v){return v!==null;});
+  var rhrRows=days.map(function(d){return dayData[d];}).filter(function(x){return x.rhr!==null;}), rhrLast=rhrRows[rhrRows.length-1];
+  var rhrD=rhrRows.filter(function(x){return x.rhrKind===rhrLast.rhrKind;}).map(function(x){return x.rhr;});
   if(rhrD.length>=5){var h1=rhrD.slice(0,Math.floor(rhrD.length/2));var h2=rhrD.slice(Math.floor(rhrD.length/2));var a1=h1.reduce(function(a,b){return a+b;},0)/h1.length;var a2=h2.reduce(function(a,b){return a+b;},0)/h2.length;var rd=Math.round((a2-a1)*10)/10;if(Math.abs(rd)>=3)findings.push({icon:'❤️',color:rd>0?'var(--red)':'var(--green)',text:'RHR '+(rd>0?'สูงขึ้น':'ลดลง')+' '+Math.abs(rd)+' bpm เทียบครึ่งแรก vs ครึ่งหลัง 14 วัน — '+(rd>0?'อาจ overreaching':'ฟื้นตัวดีขึ้น')});}
   var daysD=days.filter(function(d){return dayData[d].hasMeal||dayData[d].weight!==null;}).length;
   if(daysD<5){el.innerHTML='<div style="text-align:center;padding:20px 0;color:var(--text3);font-size:12px;">ต้องการข้อมูลอย่างน้อย 5 วันเพื่อหา pattern<br><span style="font-size:11px;">ปัจจุบัน: '+daysD+' วัน</span></div>';return;}
@@ -11912,6 +11917,7 @@ function handleSaveWeight() {
 function handleDeleteWeight(id) {
   var backup = WT.log.slice();
   var deleted = WT.log.find(function(e){ return e.id === id; });
+  if (deleted && deleted.src === 'hc') refuseHealthWeight(deleted.date, deleted.weight);
   WT.log = WT.log.filter(function(e){ return e.id !== id; });
   localStorage.setItem('gd_weight', JSON.stringify(WT.log));
   // Removing a data point changes the trend / Adaptive TDEE — drop the same-day cache.
@@ -13800,7 +13806,7 @@ function calculateSleepScoreFromData(sd) {
   // deviation from the user's own resting rate, not an absolute number. typeof-guarded so
   // the pure-function unit sandbox (no DOM/log) still scores against the absolute bands.
   var rhrBaseForPhysio = (typeof computeAutoRHRBaseline === 'function' && sd && sd.date)
-    ? computeAutoRHRBaseline(sd.date) : null;
+    ? computeAutoRHRBaseline(sd.date, rhrKind(sd)) : null;
   var physio = scorePhysio(sd && sd.hrv, sd && sd.hrvBaseline, sd && sd.rhr, rhrBaseForPhysio && rhrBaseForPhysio.value);
   var consistency = (sd && sd.consistency != null) ? sd.consistency : null;
   var parts = [
@@ -14081,6 +14087,8 @@ function saveSleep() {
     rhr:rhr,hrv:hrv,hrvBaseline:hrvBaseline,
     timeInBed:timeInBed,deepSleep:deepSleep,remSleep:remSleep,respRate:respRate,
     bedtime:bedtime,wakeTime:wakeTime,consistency:consistency,polarStrain:polarStrain,polarTolerance:polarTolerance};
+  // An untouched automatic RHR stays marked, so the score compares it with its own kind.
+  data.rhrAuto=(safeJSON('gd_sleep_log',[]).find(function(s){return s.date===today;})||{}).rhrAuto||null;
   // Score at save time. This is fully deterministic, but it used to be written only
   // inside the Gemini .then — so a night logged without running the AI analysis kept
   // sleepScore null: a gap in the trend chart, and excluded from the behaviour
@@ -14639,12 +14647,15 @@ function computeAutoHRVBaseline(forDate) {
 // Rolling RESTING-HR baseline, mirroring computeAutoHRVBaseline — a slow-moving personal
 // reference the sleep score's Physio pillar grades today's RHR against, instead of an
 // absolute cutoff that mostly reflects fitness/genetics. Same window/minimum as HRV.
-function computeAutoRHRBaseline(forDate) {
+// Measured awake (Health Connect) and typed from a wearable's sleep screen differ by several
+// bpm, so a value is only ever compared with values of its own kind.
+function rhrKind(s) { return s && s.rhr != null && s.rhrAuto === s.rhr ? 'auto' : 'typed'; }
+function computeAutoRHRBaseline(forDate, kind) {
   if (!forDate) return null;
   var log = []; try { log = JSON.parse(localStorage.getItem('gd_sleep_log') || '[]'); } catch(e) { return null; }
   var cutoff = new Date(forDate + 'T12:00:00'); cutoff.setDate(cutoff.getDate() - HRV_BASELINE_WINDOW_DAYS);
   var cutoffStr = localDateStr(cutoff);
-  var vals = log.filter(function(s){ return s.date < forDate && s.date >= cutoffStr && s.rhr > 0; })
+  var vals = log.filter(function(s){ return s.date < forDate && s.date >= cutoffStr && s.rhr > 0 && (!kind || rhrKind(s) === kind); })
                 .map(function(s){ return parseFloat(s.rhr); });
   if (vals.length < HRV_BASELINE_MIN_NIGHTS) return null;
   var avg = vals.reduce(function(a,b){ return a+b; }, 0) / vals.length;
@@ -14884,13 +14895,15 @@ function syncSleepLog(data){
     scoreLabel:data.scoreLabel||null,recoveryScore:data.recoveryScore||null,recoveryEmoji:data.recoveryEmoji||null,
     recoveryResultHTML:data.recoveryResultHTML||null,recoveryData:data.recoveryData||null,recommendation:data.recoveryRec||null,
     polarStrain:data.polarStrain||null,polarTolerance:data.polarTolerance||null,
-    nightHR:data.nightHR||null,polarAuto:data.polarAuto||null};
+    nightHR:data.nightHR||null,polarAuto:data.polarAuto||null,rhrAuto:data.rhrAuto||null,hcNight:data.hcNight||null};
   var i=log.findIndex(function(s){return s.date===data.date;});
   if(i>=0){ // merge, never overwrite existing values with null
     // Not on the manual form, so a manual save must carry them over. A field the user changed
     // no longer equals its polarAuto value, which is what marks it as theirs.
     if(rec.nightHR==null && log[i].nightHR!=null) rec.nightHR=log[i].nightHR;
     if(rec.polarAuto==null && log[i].polarAuto!=null) rec.polarAuto=log[i].polarAuto;
+    if(rec.rhrAuto==null && log[i].rhrAuto!=null) rec.rhrAuto=log[i].rhrAuto;
+    if(rec.hcNight==null && log[i].hcNight!=null) rec.hcNight=log[i].hcNight;
     if(rec.sleepScore==null && log[i].sleepScore!=null) rec.sleepScore=log[i].sleepScore;
     if(rec.scoreLabel==null && log[i].scoreLabel!=null) rec.scoreLabel=log[i].scoreLabel;
     if(rec.recoveryScore==null && log[i].recoveryScore!=null) rec.recoveryScore=log[i].recoveryScore;
@@ -14956,27 +14969,32 @@ function applyPolarNights(nights) {
   (nights || []).slice().sort(function(a,b){ return a.date < b.date ? -1 : 1; }).forEach(function(n){
     if (!n || !n.date || n.date > today) return;
     var row = safeJSON('gd_sleep_log', []).filter(function(s){ return s.date === n.date; })[0] || null;
-    var rec = mergePolarNight(row, n);
+    var rec = mergePolarNight(dropHealthNight(row), n);
     if (!rec) return;
     if (rec.hrv && !rec.hrvBaseline) {
       var base = computeAutoHRVBaseline(rec.date);
       if (base) rec.hrvBaseline = base.value;
     }
     if (rec.bedtime && rec.wakeTime) rec.consistency = computeConsistency(rec.bedtime, rec.wakeTime, rec.date);
-    var calc = calculateSleepScoreFromData(rec);
-    rec.sleepScore = calc.sleepScore; rec.scoreLabel = calc.scoreLabel;
-    rec.recoveryScore = calc.score;   rec.recoveryEmoji = calc.emoji;
-    if (rec.date === today) {
-      var totalMin = Math.round(rec.hours * 60), m = totalMin % 60;
-      var live = Object.assign({}, S.sleepData && S.sleepData.date === today ? S.sleepData : {}, rec,
-        { displayStr: Math.floor(totalMin / 60) + 'h' + (m ? ' ' + m + 'min' : '') });
-      setTodaySleepData(live);
-      if (typeof updateDashRecoveryCard === 'function') updateDashRecoveryCard(live);
-    }
-    syncSleepLog(rec);
+    saveAutoSleepRow(rec);
     count++;
   });
+  if (count) applyHealthRhr(_watch.health);   // a night that just arrived may be waiting for its RHR
   return count;
+}
+// Scores and stores a sleep row changed by a sync rather than the form.
+function saveAutoSleepRow(rec) {
+  var today = localDateStr(), calc = calculateSleepScoreFromData(rec);
+  rec.sleepScore = calc.sleepScore; rec.scoreLabel = calc.scoreLabel;
+  rec.recoveryScore = calc.score;   rec.recoveryEmoji = calc.emoji;
+  if (rec.date === today) {
+    var totalMin = Math.round(rec.hours * 60), m = totalMin % 60;
+    var live = Object.assign({}, S.sleepData && S.sleepData.date === today ? S.sleepData : {}, rec,
+      { displayStr: Math.floor(totalMin / 60) + 'h' + (m ? ' ' + m + 'min' : '') });
+    setTodaySleepData(live);
+    if (typeof updateDashRecoveryCard === 'function') updateDashRecoveryCard(live);
+  }
+  syncSleepLog(rec);
 }
 
 // Same rule as the sleep log, for the {date: steps} map: a typed count wins. A date is
@@ -15237,9 +15255,10 @@ function disconnectPolar() {
 //   out: settings/watchPlan   what to show (plan, last weights, rest times, water goal)
 //   in:  waterEvents/{id}     drinks, shared with this app
 //   in:  watchSessions/{id}   finished weight sessions, turned into log rows here
+//   in:  healthDays/{date}    scale weight, resting HR and sleep from the phone app (Health Connect)
 // Exercise matching, e1RM, PRs and burn stay here so there is one implementation of each.
 var WATCH_SYNC_MIN_GAP_MS = 20 * 1000;
-var _watch = { busy: false, last: 0, seen: {} };
+var _watch = { busy: false, last: 0, seen: {}, health: [] };
 
 // The best set of each exercise's last session (what the exercise sheet pre-fills), read in one
 // pass: the watch is sent every exercise, and getExLastSession() re-reads the log for each.
@@ -15386,13 +15405,139 @@ function importWatchSessions() {
   });
 }
 
+var HEALTH_DAYS_BACK = 31;
+// Another person on the scale, or a bag in hand. Day-to-day water and food move about 2 kg;
+// a longer gap leaves room for a real change.
+function isOddWeight(kg, prevKg, gapDays) {
+  return Math.abs(kg - prevKg) > Math.min(2 + 0.15 * Math.max(0, gapDays - 1), 5);
+}
+// What to do with one weighing. An entry typed for that date always wins; one imported earlier
+// (src 'hc') follows the scale. Returns { entry } to save, { entry, ask: previous } or null.
+function planHealthWeight(log, day, refused) {
+  var w = day && day.weight, kg = w && Math.round(w.kg * 100) / 100;
+  if (!w || !(kg >= 20 && kg <= 300) || !(w.at > 0) || kg === refused) return null;
+  var cur = log.find(function(e){ return e.date === day.date; });
+  if (cur && (cur.src !== 'hc' || cur.weight === kg)) return null;
+  // The id comes from the weighing, so two devices importing it write the same document.
+  var entry = { id: cur ? cur.id : w.at, date: day.date,
+    time: new Date(w.at).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}),
+    weight: kg, waist: cur ? cur.waist : null, note: cur ? cur.note : '', src: 'hc' };
+  var prev = log.filter(function(e){ return e.date < day.date && e.weight > 0; })
+    .sort(function(a,b){ return a.date < b.date ? 1 : -1; })[0];
+  var gap = prev ? Math.round((new Date(day.date + 'T12:00:00') - new Date(prev.date + 'T12:00:00')) / 864e5) : 0;
+  return prev && isOddWeight(kg, prev.weight, gap) ? { entry: entry, ask: prev } : { entry: entry };
+}
+function refuseHealthWeight(date, kg) {
+  var no = safeJSON('gd_health_no', {});
+  no[date] = kg;
+  localStorage.setItem('gd_health_no', JSON.stringify(no));
+  fbWrite('healthDay', 'save', { id: date, weightNo: kg });   // so another device does not ask again
+}
+function applyHealthWeights(days) {
+  var no = safeJSON('gd_health_no', {}), saved = [], asked = false;
+  days.forEach(function(day){
+    var p = planHealthWeight(WT.log, day, no[day.date] != null ? no[day.date] : day.weightNo);
+    if (!p) return;
+    if (p.ask) {
+      if (asked) return;   // one question at a time; the rest wait for the next sync
+      asked = true;
+      if (!confirm('ตาชั่งบันทึก ' + p.entry.weight + ' กก. วันที่ ' + p.entry.date + ' ต่างจาก ' + p.ask.weight + ' กก. เมื่อ ' +
+          p.ask.date + ' มาก\n\nเป็นน้ำหนักของคุณใช่ไหม? (ยกเลิก = ไม่ใช้ค่านี้)')) { refuseHealthWeight(day.date, p.entry.weight); return; }
+    }
+    WT.log = WT.log.filter(function(e){ return e.id !== p.entry.id; }).concat([p.entry]);
+    fbWrite('weight', 'save', p.entry);
+    if (S.webhook) autoSyncWeight(p.entry);
+    saved.push(p.entry);
+  });
+  if (!saved.length) return 0;
+  WT.log.sort(function(a,b){ return (a.date+a.time).localeCompare(b.date+b.time); });
+  localStorage.setItem('gd_weight', JSON.stringify(WT.log));
+  clearGoalDependentCaches();
+  syncProfileWeightFromLatestCheckin();
+  fbSaveSettingOrQueue('profile', S.profile);
+  _renderWeightTab(); render();
+  showToast('รับน้ำหนักจากตาชั่ง ' + (saved.length > 1 ? saved.length + ' วัน' : saved[0].weight + ' กก.') + ' ✅', 'success');
+  return saved.length;
+}
+// Fills an empty RHR, or refreshes one that came from here; a typed value stays.
+function mergeHealthRhr(row, rhr) {
+  var bpm = rhr && Math.round(rhr.bpm);
+  if (!row || !(row.hours > 0) || !(bpm >= 30 && bpm <= 120)) return null;
+  if (row.rhr != null && rhrKind(row) !== 'auto') return null;
+  return row.rhr === bpm ? null : Object.assign({}, row, { rhr: bpm, rhrAuto: bpm });
+}
+function applyHealthRhr(days) {
+  days.forEach(function(day){
+    var row = safeJSON('gd_sleep_log', []).find(function(s){ return s.date === day.date; });
+    var rec = mergeHealthRhr(row, day.rhr);
+    if (rec) saveAutoSleepRow(rec);
+  });
+}
+// A night Polar has nothing for (it needs about 4 hours of sleep), taken from Samsung Health.
+// `hcNight` remembers what was written, like polarAuto. Never mixed into a night that was typed
+// or came from Polar: two devices do not agree on where the stages are.
+function mergeHealthNight(row, sleep, date) {
+  if (!sleep || !(sleep.hours >= 1 && sleep.hours <= 14)) return null;
+  var out = Object.assign({}, row || {}, { date: date }), auto = out.hcNight || {}, changed = false;
+  if (out.hours > 0 && out.hours !== auto.hours) return null;
+  function mine(k) { return out[k] == null || out[k] === auto[k]; }
+  var next = Object.assign({}, auto);
+  function put(k) {
+    if (sleep[k] == null || !mine(k)) return;
+    if (out[k] !== sleep[k]) { out[k] = sleep[k]; changed = true; }
+    next[k] = sleep[k];
+  }
+  put('hours');
+  if (sleep.timeInBed >= out.hours) put('timeInBed');
+  if (mine('deepSleep') && mine('remSleep') && (sleep.deepSleep || 0) + (sleep.remSleep || 0) <= Math.round(out.hours * 60)) { put('deepSleep'); put('remSleep'); }
+  if (mine('bedtime') && mine('wakeTime')) { put('bedtime'); put('wakeTime'); }
+  if (!changed) return null;
+  out.hcNight = next;
+  return out;
+}
+// Polar has the night after all: its own replaces the whole of the other one.
+function dropHealthNight(row) {
+  if (!row || !row.hcNight || row.hcNight.hours == null) return row;
+  var out = Object.assign({}, row, { hcNight: {} });   // not null: syncSleepLog carries a missing mark over
+  Object.keys(row.hcNight).forEach(function(k){ if (out[k] === row.hcNight[k]) out[k] = null; });
+  return out;
+}
+// Polar delivers a normal night during the morning; filling it first would change the score twice.
+function isPolarNightDue(date, hours, now) {
+  return localStorage.getItem('gd_polar_connected') === '1' && hours >= 4 && date === localDateStr(now) && now.getHours() < 12;
+}
+function applyHealthNights(days) {
+  var count = 0;
+  days.forEach(function(day){
+    if (!day.sleep || isPolarNightDue(day.date, day.sleep.hours, new Date())) return;
+    var rec = mergeHealthNight(safeJSON('gd_sleep_log', []).find(function(s){ return s.date === day.date; }), day.sleep, day.date);
+    if (!rec) return;
+    if (rec.bedtime && rec.wakeTime) rec.consistency = computeConsistency(rec.bedtime, rec.wakeTime, rec.date);
+    saveAutoSleepRow(rec);
+    count++;
+  });
+  return count;
+}
+function importHealthDays() {
+  var d = new Date(); d.setDate(d.getDate() - HEALTH_DAYS_BACK);
+  return window.FB.loadHealthDays(localDateStr(d)).then(function(days){
+    var today = localDateStr();
+    _watch.health = (days || []).filter(function(x){ return x && x.date <= today; })
+      .sort(function(a,b){ return a.date < b.date ? -1 : 1; });
+    var refill = _sleepFormIsBlank(), dateEl = document.getElementById('sleep-date');
+    if (applyHealthNights(_watch.health) && refill && (!dateEl || !dateEl.value || dateEl.value === today)) loadSleepUI();
+    applyHealthRhr(_watch.health);
+    applyHealthWeights(_watch.health);
+  });
+}
+
 // After every cloud load, and when the app returns to the foreground: a phone keeps it in
 // memory for days, so drinks and sets logged on the watch would otherwise not show up.
 function syncFromWatch() {
   if (!window.FB_OK || !window.FB || _watch.busy) return Promise.resolve();
   _watch.busy = true; _watch.last = Date.now();
   var offline = function(e){ console.warn('watch sync skipped:', e); };
-  return Promise.all([syncWaterEvents().catch(offline), importWatchSessions().catch(offline)])
+  return Promise.all([syncWaterEvents().catch(offline), importWatchSessions().catch(offline), importHealthDays().catch(offline)])
     .then(function(){ _watch.busy = false; _watch.ready = true; publishWatchPlan(); });
 }
 document.addEventListener('visibilitychange', function(){

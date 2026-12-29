@@ -11,4 +11,4 @@ pluginManagement {
 dependencyResolutionManagement { repositories { google(); mavenCentral() } }
 
 rootProject.name = "kindee-android"
-include(":core", ":wear")
+include(":core", ":wear", ":phone")

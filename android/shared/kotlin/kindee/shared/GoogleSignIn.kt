@@ -1,4 +1,4 @@
-package kindee.wear
+package kindee.shared
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -11,7 +11,7 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 
-/** Asks the watch for a Google account and returns its ID token for Firebase. */
+/** Asks the device for a Google account and returns its ID token for Firebase. */
 suspend fun googleIdToken(activity: Activity): String {
     val clientId = webClientId(activity) ?: error("google-services.json ไม่มี web client ID")
     val token = try {
