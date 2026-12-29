@@ -1,8 +1,9 @@
 # Watch ↔ Kindee data contract
 
-The Wear OS app (not built yet) reads and writes Firestore directly under `users/{uid}/`, with
+The Wear OS app (`android/`) reads and writes Firestore directly under `users/{uid}/`, with
 the same Google account. The current `firestore.rules` already allow this. The web side is the
-`WATCH` section of `index.html`.
+`WATCH` section of `index.html`. `test/fixtures/watch/*.json` are samples that both sides' tests
+check, so a change of shape has to be made in both.
 
 "Day" always means the app's day, which starts at **04:00 local**, not midnight.
 

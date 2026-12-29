@@ -1230,6 +1230,11 @@ test('the watch plan carries last weights and rest times, and uploads only on ch
   assert.ok(r.goal);
   assert.deepStrictEqual(r.sunday, { dow: 0, theme: 'Push', exercises: [
     { exerciseId: r.id, name: r.name, sets: 4, reps: 8, restSec: 120, lastWeight: 55, lastReps: 7 }] });
+  // The file the Wear OS app's tests parse: same fields, same types.
+  const shape = (o) => Object.entries(o).map(([k, v]) => k + ':' + typeof v).sort();
+  const sample = require('./fixtures/watch/plan.json');
+  assert.deepStrictEqual(shape(r.sunday), shape(sample.days[0]));
+  assert.deepStrictEqual(shape(r.sunday.exercises[0]), shape(sample.days[0].exercises[0]));
   await noErrors(page, 'watch plan');
   await page.close();
 });

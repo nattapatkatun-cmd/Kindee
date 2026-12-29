@@ -1,0 +1,14 @@
+{
+  "id": 1798340400000,
+  "startedAt": 1798340400000,
+  "endedAt": 1798341000000,
+  "exercises": [
+    { "exerciseId": "bench-press", "name": "Bench Press", "sets": [
+      { "weight": 60, "reps": 8, "rir": null },
+      { "weight": 62.5, "reps": 6, "rir": null }
+    ] },
+    { "exerciseId": null, "name": "Zottman Wrist Roller", "sets": [
+      { "weight": 0, "reps": 12, "rir": null }
+    ] }
+  ]
+}

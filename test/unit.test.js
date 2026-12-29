@@ -1787,6 +1787,19 @@ test('water: the cloud copy wins inside its window, queued edits are replayed, j
   assert.deepStrictEqual(Array.from(out, (e) => e.id), ['old', 'watch', 'offline']);
 });
 
+// The Wear OS app's own tests assert that it writes exactly these files (android/core).
+test('what the watch app writes is accepted unchanged', () => {
+  const fixture = (name) => require('./fixtures/watch/' + name + '.json');
+  const ctx = load(['localDateStr', 'normalizeWatchSession', 'isValidWaterEvent']);
+  const session = fixture('session'), n = ctx.normalizeWatchSession(session);
+  assert.strictEqual(n.id, session.id);
+  assert.strictEqual(n.min, 10);
+  // An unknown exercise arrives as null and is held as ''.
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(n.exercises)),
+    session.exercises.map((x) => ({ ...x, exerciseId: x.exerciseId || '' })));
+  assert.ok(ctx.isValidWaterEvent(fixture('water')));
+});
+
 test('watch session: dated by the 04:00 boundary, bad sets dropped, runaway duration not trusted', () => {
   const ctx = load(['localDateStr', 'normalizeWatchSession']);
   const at = (h, m) => new Date(2026, 11, 29, h, m).getTime();

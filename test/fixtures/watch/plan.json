@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "waterGoalMl": 2700,
+  "days": [
+    { "dow": 0, "theme": "Push", "exercises": [
+      { "exerciseId": "bench-press", "name": "Bench Press", "sets": 3, "reps": 8, "restSec": 120, "lastWeight": 60, "lastReps": 8 },
+      { "exerciseId": null, "name": "Zottman Wrist Roller", "sets": 2, "reps": 12, "restSec": 75, "lastWeight": null, "lastReps": null }
+    ] },
+    { "dow": 1, "theme": "พัก", "exercises": [] }
+  ]
+}
