@@ -25,6 +25,10 @@ data class Workout(
 ) {
     val setCount: Int get() = exercises.sumOf { it.sets.size }
 
+    /** The exercise last worked on, or null before the first set. */
+    val lastIndex: Int? get() = exercises.indices.filter { exercises[it].sets.isNotEmpty() }
+        .maxByOrNull { exercises[it].sets.last().at }
+
     fun restLeftMs(now: Long): Long = (restEndsAt - now).coerceAtLeast(0)
 
     fun logSet(index: Int, weight: Double, reps: Int, now: Long): Workout {

@@ -49,6 +49,7 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.AppScaffold
@@ -92,10 +93,19 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
             val nav = rememberSwipeDismissableNavController()
             val showFinish by model.showFinish.collectAsStateWithLifecycle()
             LaunchedEffect(showFinish) { if (showFinish) nav.popBackStack("home", false) }
+            val pages = rememberPagerState(initialPage = if (workout != null) PAGE_PROGRAM else PAGE_WATER) { 2 }
+            val open by model.open.collectAsStateWithLifecycle()
+            LaunchedEffect(open) {
+                val page = open ?: return@LaunchedEffect
+                nav.popBackStack("home", false)
+                pages.scrollToPage(if (page == MainActivity.OPEN_PROGRAM) PAGE_PROGRAM else PAGE_WATER)
+                if (page == MainActivity.OPEN_PROGRAM) workout?.lastIndex?.let { nav.navigate("exercise/$it") }
+                model.open.value = null
+            }
             SwipeDismissableNavHost(nav, startDestination = "home") {
                 composable("home") {
                     HomeScreen(
-                        startPage = if (workout != null) PAGE_PROGRAM else PAGE_WATER,
+                        pages = pages,
                         showProgram = showFinish,
                         water = {
                             WaterScreen(
@@ -192,8 +202,7 @@ fun SignInScreen(configured: Boolean, onSignIn: () -> Unit) = ScreenScaffold {
 
 /** Water, and one swipe to the left, today's programme. */
 @Composable
-fun HomeScreen(startPage: Int, showProgram: Boolean = false, water: @Composable () -> Unit, program: @Composable () -> Unit) {
-    val pages = rememberPagerState(initialPage = startPage) { 2 }
+fun HomeScreen(pages: PagerState, showProgram: Boolean = false, water: @Composable () -> Unit, program: @Composable () -> Unit) {
     LaunchedEffect(showProgram) { if (showProgram) pages.scrollToPage(PAGE_PROGRAM) }
     HorizontalPagerScaffold(pagerState = pages) {
         HorizontalPager(state = pages) { page ->

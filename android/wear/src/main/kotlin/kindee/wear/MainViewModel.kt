@@ -14,17 +14,21 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val repo = (app as KindeeApp).repo
     val cloud = repo.state
 
-    private val prefs = app.getSharedPreferences("workout", Context.MODE_PRIVATE)
-    private val _workout = MutableStateFlow(Workout.decode(prefs.getString(KEY, null)))
+    private val store = WorkoutStore(app)
+    private val _workout = MutableStateFlow(store.load())
     val workout: StateFlow<Workout?> = _workout
 
     /** Set when the reminder is tapped: show the finish button. */
     val showFinish = MutableStateFlow(false)
 
+    /** The page a tile button asked for; null once shown. */
+    val open = MutableStateFlow<String?>(null)
+
     private fun change(next: Workout?) {
         val before = _workout.value
         _workout.value = next
-        prefs.edit().putString(KEY, next?.encode()).apply()
+        store.save(next)
+        if ((next == null) != (before == null)) WaterTile.refresh(app)
         if (next?.restEndsAt != before?.restEndsAt) RestAlarm.set(app, next?.restEndsAt ?: 0)
         FinishReminder.set(app, next?.remindAt(now()) ?: 0)
         if (next == null) Notifications.hideWorkout(app)
@@ -51,6 +55,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun now() = System.currentTimeMillis()
+}
 
-    private companion object { const val KEY = "current" }
+/** The workout in progress, on disk. */
+class WorkoutStore(context: Context) {
+    private val prefs = context.getSharedPreferences("workout", Context.MODE_PRIVATE)
+    fun load(): Workout? = Workout.decode(prefs.getString("current", null))
+    fun save(w: Workout?) = prefs.edit().putString("current", w?.encode()).apply()
 }

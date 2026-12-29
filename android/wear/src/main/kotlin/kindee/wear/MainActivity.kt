@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         if (intent.action == ACTION_FINISH && model.workout.value != null) model.showFinish.value = true
+        intent.getStringExtra(EXTRA_OPEN)?.let { model.open.value = it }
     }
 
     override fun onStart() {
@@ -70,6 +71,9 @@ class MainActivity : ComponentActivity() {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     companion object {
+        const val EXTRA_OPEN = "open"
+        const val OPEN_WATER = "water"
+        const val OPEN_PROGRAM = "program"
         const val ACTION_FINISH = "kindee.wear.FINISH"
         @Volatile var visible = false
             private set

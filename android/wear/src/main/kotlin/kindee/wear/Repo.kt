@@ -24,9 +24,17 @@ import kindee.core.appDay
 import kindee.core.parsePlan
 import kindee.core.waterTotal
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -38,8 +46,11 @@ data class CloudState(
     val plan: WatchPlan? = null,
     val drinks: List<WaterEvent> = emptyList(),
     val waterBefore: Int = 0,
+    val drinksLoaded: Boolean = false,
+    val beforeLoaded: Boolean = false,
     val error: String? = null,
 ) {
+    val waterLoaded: Boolean get() = drinksLoaded && beforeLoaded
     val waterMl: Int get() = waterTotal(drinks, waterBefore)
 }
 
@@ -58,6 +69,11 @@ class Repo(private val context: Context) {
 
     init {
         if (configured) auth.addAuthStateListener { listen() }
+        // Keeps the tile showing what the app shows. The first value is only the starting state.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            state.map { listOf(it.signedIn, it.waterLoaded, it.waterMl, it.plan?.waterGoalMl) }
+                .distinctUntilChanged().drop(1).collect { WaterTile.refresh(context) }
+        }
     }
 
     private fun user() = db.collection("users").document(auth.currentUser!!.uid)
@@ -76,7 +92,7 @@ class Repo(private val context: Context) {
             _state.value = CloudState()
             return
         }
-        _state.update { it.copy(signedIn = true, drinks = emptyList(), waterBefore = 0, error = null) }
+        _state.update { it.copy(signedIn = true, drinks = emptyList(), waterBefore = 0, drinksLoaded = false, beforeLoaded = false, error = null) }
         val settings = user().collection("settings")
         listeners = listOf(
             settings.document("watchPlan").addSnapshotListener { doc, e ->
@@ -86,12 +102,12 @@ class Repo(private val context: Context) {
             settings.document("waterLog").addSnapshotListener { doc, e ->
                 if (e != null) return@addSnapshotListener failed(e)
                 val before = runCatching { JSONObject(doc?.getString("v") ?: "{}").optInt(today, 0) }.getOrDefault(0)
-                _state.update { it.copy(waterBefore = before) }
+                _state.update { it.copy(waterBefore = before, beforeLoaded = true) }
             },
             user().collection("waterEvents").whereEqualTo("date", today).addSnapshotListener { snap, e ->
                 if (e != null) return@addSnapshotListener failed(e)
                 val drinks = snap?.documents.orEmpty().mapNotNull { d -> d.data?.let(WaterEvent::fromDoc) }
-                _state.update { it.copy(drinks = drinks) }
+                _state.update { it.copy(drinks = drinks, drinksLoaded = true) }
             },
         )
     }
@@ -114,12 +130,20 @@ class Repo(private val context: Context) {
 
     // Writes are not awaited: Firestore stores them on the watch at once, shows them through the
     // listeners, and sends them when there is a connection.
-    fun addWater(ml: Int) {
+    fun addWater(ml: Int): WaterEvent {
         val suffix = Random.nextInt(0x1000000).toString(16).padStart(6, '0')
         val e = WaterEvent.drink(ml, System.currentTimeMillis(), suffix)
         listen()   // the day may have changed since the app was opened
         user().collection("waterEvents").document(e.id).set(e.toDoc())
         SyncWorker.schedule(context)
+        return e
+    }
+
+    /** For the tile, whose process may end right after: returns once the drink is on disk and counted. */
+    suspend fun addWaterAndWait(ml: Int) {
+        val e = addWater(ml)
+        isStored(user().collection("waterEvents").document(e.id))
+        withTimeoutOrNull(1_000) { state.first { s -> s.drinks.any { it.id == e.id } } }
     }
 
     fun undoWater(): WaterEvent? {

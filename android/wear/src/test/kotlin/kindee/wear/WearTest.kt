@@ -13,7 +13,11 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.VibratorManager
+import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,7 +36,15 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.foundation.pager.rememberPagerState
+import androidx.wear.protolayout.DeviceParametersBuilders
+import androidx.wear.protolayout.LayoutElementBuilders
+import androidx.wear.protolayout.ResourceBuilders
+import androidx.wear.protolayout.material3.materialScope
+import androidx.wear.protolayout.expression.VersionBuilders
+import androidx.wear.tiles.renderer.TileRenderer
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kindee.core.PlanDay
 import kindee.core.PlanExercise
 import kindee.core.WatchPlan
@@ -102,7 +114,7 @@ class WearTest {
 
     @Test fun programStartsFromTheButtonOrFromAnExercise() {
         val started = mutableListOf<Int>()
-        show("3-program") { HomeScreen(1, water = {}) { Program(null, onStart = { day, i -> assertEquals(push, day); started += i }) } }
+        show("3-program") { HomeScreen(rememberPagerState(1) { 2 }, water = {}) { Program(null, onStart = { day, i -> assertEquals(push, day); started += i }) } }
         compose.onNodeWithText("เริ่มยกเวท").performClick()
         compose.onNodeWithText("Incline Dumbbell Bench Press").performClick()
         assertEquals(listOf(0, 1), started)
@@ -113,7 +125,7 @@ class WearTest {
         repeat(3) { w = w.logSet(0, 62.5, 8, 0) }
         val opened = mutableListOf<Int>()
         var finished = 0
-        show("7-in-progress") { HomeScreen(1, water = {}) { Program(w.logSet(1, 22.0, 10, 0), onExercise = { opened += it }, onFinish = { finished++ }) } }
+        show("7-in-progress") { HomeScreen(rememberPagerState(1) { 2 }, water = {}) { Program(w.logSet(1, 22.0, 10, 0), onExercise = { opened += it }, onFinish = { finished++ }) } }
         compose.onNodeWithText("1 จาก 4 ท่า").assertExists()
         compose.onNodeWithText("เริ่มยกเวท").assertDoesNotExist()
         repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }
@@ -184,6 +196,49 @@ class WearTest {
         compose.mainClock.advanceTimeBy(2_000)   // the clock from the previous screen fades out
         shot("9-rest-long")
         compose.onNodeWithText("ถัดไป: เซ็ต 2 (102.5 kg × 12)").assertExists()
+    }
+
+    private fun tile(name: String, c: CloudState, lifting: Boolean): View {
+        val layout = materialScope(
+            app, DeviceParametersBuilders.DeviceParameters.Builder().setScreenWidthDp(226).setScreenHeightDp(226).setScreenDensity(2.125f).setFontScale(1f)
+                .setScreenShape(DeviceParametersBuilders.SCREEN_SHAPE_ROUND).setDevicePlatform(DeviceParametersBuilders.DEVICE_PLATFORM_WEAR_OS)
+                .setRendererSchemaVersion(VersionBuilders.VersionInfo.Builder().setMajor(1).setMinor(600).build()).build(),
+            allowDynamicTheme = false, defaultColorScheme = TileColors,
+        ) { waterTileLayout(app, c, lifting, 7) }
+        val parent = FrameLayout(app)
+        val done = TileRenderer(app, Runnable::run) {}.inflateAsync(
+            LayoutElementBuilders.Layout.fromLayoutElement(layout), ResourceBuilders.Resources.Builder().setVersion("0").build(), parent,
+        )
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        done.get(5, TimeUnit.SECONDS)
+        val px = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY)
+        parent.measure(px, px)
+        parent.layout(0, 0, 480, 480)
+        val out = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888)
+        parent.draw(Canvas(out).apply { drawCircle(240f, 240f, 240f, Paint(Paint.ANTI_ALIAS_FLAG)) })
+        File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return parent
+    }
+    /** Only text that takes up room on the screen. */
+    private fun texts(v: View): List<String> =
+        if (v is ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) }
+        else listOfNotNull((v as? TextView)?.takeIf { it.width > 0 && it.height > 0 }?.text?.toString())
+
+    @Test fun tileShowsWaterAndTheWayToTheWorkout() {
+        val loaded = cloud.copy(drinksLoaded = true, beforeLoaded = true)
+        assertEquals(listOf("น้ำ 1,250 / 2,700 ml", "+250", "+500", "ยกเวท"), texts(tile("11-tile", loaded, false)))
+        assertTrue("ยกต่อ" in texts(tile("12-tile-lifting", loaded, true)))
+        assertTrue("an unknown total is not shown as 0", "น้ำ – / 2,700 ml" in texts(tile("13-tile-loading", cloud, false)))
+        assertTrue("เปิดแอป" in texts(tile("14-tile-signed-out", CloudState(), false)))
+    }
+
+    @Test fun oneTapOnTheTileIsOneDrink() {
+        val id = TileTaps.id(250, 1000)
+        assertEquals(250, TileTaps(app).take(id))
+        assertNull("the same tap delivered twice", TileTaps(app).take(id))
+        assertEquals(500, TileTaps(app).take(TileTaps.id(500, 2000)))
+        assertNull(TileTaps(app).take(""))
+        assertNull(TileTaps(app).take("open-program"))
     }
 
     @Test fun launcherIcon() {
@@ -267,7 +322,7 @@ class WearTest {
 
         var shown = false
         show("10-asked") {
-            HomeScreen(0, showProgram = true, water = {}) {
+            HomeScreen(rememberPagerState(0) { 2 }, showProgram = true, water = {}) {
                 ProgramScreen(cloud, model.workout.value, 0, { _, _ -> }, {}, {}, {}, {}, {}, showFinish = true, onFinishShown = { shown = true })
             }
         }
