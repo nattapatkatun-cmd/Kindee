@@ -4,3 +4,4 @@
 build/
 local.properties
 google-services.json
+build.log

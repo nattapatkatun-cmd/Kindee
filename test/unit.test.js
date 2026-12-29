@@ -1559,7 +1559,7 @@ test('a rejected write is kept for retry, and a newer settings save replaces an 
 
 test('no code path writes meals/weights/etc. to Firestore without going through the queue', () => {
   const src = require('fs').readFileSync(require('./helpers/extract').SOURCE, 'utf8');
-  const re = /window\.FB\.(save|del)(Meal|Favorite|Workout|Weight|BodyComp|StrengthEntry|WaterEvent|WatchSession)\(/g;
+  const re = /window\.FB\.(save|del)(Meal|Favorite|Workout|Weight|BodyComp|StrengthEntry|WaterEvent|WatchSession|HealthDay)\(/g;
   const hits = src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => re.test(l) && !(re.lastIndex = 0));
   assert.deepStrictEqual(hits, [], 'use fbWrite(type, op, data) — direct calls are lost when offline');
   assert.ok(!/window\.FB_OK\)\s*window\.FB\.\w+\(\w+\);\s*else\s*queueFBWrite/.test(src));
@@ -1814,4 +1814,38 @@ test('watch session: dated by the 04:00 boundary, bad sets dropped, runaway dura
   assert.strictEqual(ctx.normalizeWatchSession(ses({ exercises: [] })), null);
   assert.strictEqual(ctx.normalizeWatchSession(ses({ id: 'abc' })), null);
   assert.strictEqual(ctx.normalizeWatchSession(null), null);
+});
+
+// ── Phone app (Health Connect) ────────────────────────────────────────────────
+test('a scale weight never replaces a typed one, and odd jumps are asked about', () => {
+  const { planHealthWeight, isOddWeight } = load(['planHealthWeight', 'isOddWeight']);
+  const at = new Date(2026, 11, 27, 7, 30).getTime();
+  const day = (kg, date = '2026-12-27') => ({ date, weight: { kg, at, app: 'x' } });
+  const typed = (date, weight) => ({ id: 1, date, time: '08:00', weight, waist: 80, note: 'n' });
+  const p = planHealthWeight([typed('2026-12-26', 72)], day(72.4));
+  assert.deepStrictEqual([p.entry.id, p.entry.weight, p.entry.src, p.ask], [at, 72.4, 'hc', undefined]);
+  assert.strictEqual(planHealthWeight([typed('2026-12-27', 72)], day(72.4)), null, 'typed today');
+  const own = { ...typed('2026-12-27', 72.4), src: 'hc' };
+  assert.strictEqual(planHealthWeight([own], day(72.4)), null, 'already imported');
+  const moved = planHealthWeight([own], day(72.1)).entry;
+  assert.deepStrictEqual([moved.id, moved.weight, moved.waist], [1, 72.1, 80], 'follows the scale in place');
+  assert.strictEqual(planHealthWeight([], day(72.4), 72.4), null, 'refused before');
+  assert.strictEqual(planHealthWeight([typed('2026-12-26', 72)], day(85)).ask.weight, 72);
+  assert.strictEqual(planHealthWeight([], day(5)), null);
+  assert.strictEqual(planHealthWeight([], { date: '2026-12-27', rhr: { bpm: 58 } }), null);
+  assert.deepStrictEqual([isOddWeight(74.1, 72, 1), isOddWeight(73.9, 72, 1), isOddWeight(75, 72, 14), isOddWeight(78, 72, 90)],
+    [true, false, false, true]);
+});
+
+test('an automatic RHR fills blanks only and is compared with its own kind', () => {
+  const { mergeHealthRhr, rhrKind } = load(['mergeHealthRhr', 'rhrKind']);
+  const row = { date: '2026-12-27', hours: 7 };
+  const auto = mergeHealthRhr(row, { bpm: 57.6 });
+  assert.deepStrictEqual([auto.rhr, auto.rhrAuto, rhrKind(auto)], [58, 58, 'auto']);
+  assert.strictEqual(mergeHealthRhr(auto, { bpm: 58 }), null);
+  assert.strictEqual(mergeHealthRhr(auto, { bpm: 60 }).rhr, 60);
+  assert.strictEqual(mergeHealthRhr({ ...row, rhr: 50 }, { bpm: 60 }), null, 'typed');
+  assert.strictEqual(mergeHealthRhr({ ...auto, rhr: 50 }, { bpm: 60 }), null, 'edited by the user');
+  assert.strictEqual(mergeHealthRhr(null, { bpm: 60 }), null, 'no night to attach it to');
+  assert.strictEqual(mergeHealthRhr(row, { bpm: 20 }), null);
 });

@@ -58,7 +58,23 @@ e1RM, PRs and burn live in the web app only.
 - With Polar connected the workout waits for the Polar session to supply its duration.
 - A session the app cannot read stays in the collection and a message is shown.
 
-## Later (phone APK, Health Connect)
+## `healthDays/{date}` (phone app → web app)
 
-Resting HR (computed from heart rate), SpO2, VO2 max, and skin temperature (Samsung Health Data
-SDK, not in Health Connect). Trends and AI context only, except Resting HR. Shapes not decided.
+Written by the phone app from Health Connect, one document per app day (04:00), merged, only when changed.
+
+| field | meaning |
+|---|---|
+| `date` | `YYYY-MM-DD`, also the id |
+| `weight` | `{ kg, at, app }`: the first weighing of the day from the one scale app chosen on the phone. `at` is epoch ms |
+| `rhr` | `{ bpm, minutes }`: resting heart rate estimated from Samsung Health readings taken awake and still (`core/Health.kt`), and how many minutes it rests on. Finished days only |
+| `weightNo` | written by the web app: a weight the user refused or deleted, not offered again |
+
+Either of `weight` and `rhr` may be missing. The web app decides what to use:
+- a typed weight wins; an imported one (`src: 'hc'` in the weight log) follows the scale; an odd jump is asked about
+- `rhr` fills an empty field of an existing sleep row and is marked `rhrAuto`. It is measured awake, so it is
+  only compared with other automatic values, never with typed ones (`rhrKind`)
+
+## Later
+
+SpO2, VO2 max, and skin temperature (Samsung Health Data SDK, not in Health Connect). Trends and AI
+context only. Shapes not decided.

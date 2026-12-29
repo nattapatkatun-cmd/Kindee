@@ -1,0 +1,76 @@
+package kindee.phone
+
+import android.content.Context
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.permission.HealthPermission.Companion.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
+import androidx.health.connect.client.request.ReadRecordsRequest
+import androidx.health.connect.client.time.TimeRangeFilter
+import java.time.Instant
+import kindee.core.HeartSample
+import kindee.core.Span
+import kindee.core.Weighing
+import kotlin.math.roundToInt
+import kotlin.reflect.KClass
+
+val WEIGHT = HealthPermission.getReadPermission(WeightRecord::class)
+/** All three are needed: without sleep and exercise a resting heart rate cannot be told apart. */
+val HEART = setOf(HeartRateRecord::class, SleepSessionRecord::class, ExerciseSessionRecord::class)
+    .map { HealthPermission.getReadPermission(it) }.toSet()
+const val BACKGROUND = PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+
+/** What the sync needs from Health Connect; replaced in tests. */
+interface HealthSource {
+    suspend fun granted(): Set<String>
+    suspend fun weighings(from: Instant, to: Instant): List<Weighing>
+    suspend fun heart(from: Instant, to: Instant): List<HeartSample>
+    suspend fun sleep(from: Instant, to: Instant): List<Span>
+    suspend fun exercise(from: Instant, to: Instant): List<Span>
+}
+
+class HealthReader(context: Context) : HealthSource {
+    private val client by lazy { HealthConnectClient.getOrCreate(context) }
+
+    override suspend fun granted() = client.permissionController.getGrantedPermissions()
+
+    fun wanted(): Set<String> {
+        val background = client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+        return HEART + WEIGHT + if (background == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) setOf(BACKGROUND) else emptySet()
+    }
+
+    override suspend fun weighings(from: Instant, to: Instant) = read(WeightRecord::class, from, to)
+        .map { Weighing((it.weight.inKilograms * 100).roundToInt() / 100.0, it.time.toEpochMilli(), it.metadata.dataOrigin.packageName) }
+
+    // One app only: two devices worn together would be averaged into something neither measured.
+    override suspend fun heart(from: Instant, to: Instant) = read(HeartRateRecord::class, from, to, setOf(DataOrigin(SAMSUNG_HEALTH)))
+        .flatMap { r -> r.samples.map { HeartSample(it.time.toEpochMilli(), it.beatsPerMinute.toInt()) } }
+
+    override suspend fun sleep(from: Instant, to: Instant) = read(SleepSessionRecord::class, from, to)
+        .map { Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
+
+    override suspend fun exercise(from: Instant, to: Instant) = read(ExerciseSessionRecord::class, from, to)
+        .map { Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
+
+    private suspend fun <T : Record> read(type: KClass<T>, from: Instant, to: Instant, apps: Set<DataOrigin> = emptySet()): List<T> {
+        val all = mutableListOf<T>()
+        var page: String? = null
+        do {
+            val r = client.readRecords(ReadRecordsRequest(type, TimeRangeFilter.between(from, to), apps, pageToken = page))
+            all += r.records
+            page = r.pageToken
+        } while (!page.isNullOrEmpty())
+        return all
+    }
+
+    companion object {
+        const val SAMSUNG_HEALTH = "com.sec.android.app.shealth"
+        fun available(context: Context) = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
+    }
+}

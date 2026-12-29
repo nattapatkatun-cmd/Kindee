@@ -18,6 +18,8 @@ android {
         versionCode = 1
         versionName = "0.1"
     }
+    sourceSets["main"].kotlin.directories.add("../shared/kotlin")
+    sourceSets["main"].res.directories.add("../shared/res")
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions {

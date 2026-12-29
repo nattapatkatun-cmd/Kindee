@@ -1118,14 +1118,16 @@ test('a weight session saved without a time is completed by the Polar sync', asy
 // A Firestore stand-in that keeps water and watch documents, so a second "device" can write.
 const watchFBSource = fakeFBSource + `
   window.makeWatchFB = function(water, sessions) {
-    var base = makeFakeFB({}, {}), db = { water: new Map(water.map(function(e){ return [e.id, e]; })), sessions: new Map(sessions.map(function(e){ return [e.id, e]; })) };
+    var base = makeFakeFB({}, {}), db = { water: new Map(water.map(function(e){ return [e.id, e]; })), sessions: new Map(sessions.map(function(e){ return [e.id, e]; })), health: {} };
     window.__db = db;
     var own = {
       loadWaterEvents: function(){ var r = Array.from(db.water.values()); return new Promise(function(ok){ setTimeout(function(){ ok(r); }, 30); }); },
       saveWaterEvent: function(e){ db.water.set(e.id, e); return Promise.resolve(); },
       delWaterEvent: function(id){ db.water.delete(id); return Promise.resolve(); },
       loadWatchSessions: function(){ return Promise.resolve(Array.from(db.sessions.values())); },
-      delWatchSession: function(id){ db.sessions.delete(id); return Promise.resolve(); }
+      delWatchSession: function(id){ db.sessions.delete(id); return Promise.resolve(); },
+      loadHealthDays: function(){ return Promise.resolve(Object.values(db.health)); },
+      saveHealthDay: function(d){ db.health[d.id] = Object.assign({}, db.health[d.id], { date: d.id, weightNo: d.weightNo }); return Promise.resolve(); }
     };
     return new Proxy({}, { get: function(_, k){ return own[k] || base[k]; } });
   };`;
@@ -1157,7 +1159,7 @@ test('water from the watch and the phone adds up, on top of the old daily total'
     out.cloud = [...__db.water.values()].reduce((a, e) => a + e.ml, 0);
     out.oldTotal = JSON.parse(localStorage.getItem('gd_water_log'))[today];
     // Offline: the read rejects and nothing is lost.
-    window.FB = { loadWaterEvents: () => Promise.reject(new Error('offline')), loadWatchSessions: () => Promise.reject(new Error('offline')), saveSetting: () => Promise.resolve() };
+    window.FB = { loadWaterEvents: () => Promise.reject(new Error('offline')), loadWatchSessions: () => Promise.reject(new Error('offline')), loadHealthDays: () => Promise.reject(new Error('offline')), saveSetting: () => Promise.resolve() };
     await syncFromWatch();
     out.offline = getTodayWaterMl();
     return out;
@@ -1209,6 +1211,43 @@ test('a weight session from the watch becomes log rows and one workout, once, an
     polar: [52, true, 120, false, 1],
   });
   await noErrors(page, 'watch session');
+  await page.close();
+});
+
+test('scale weight and resting HR from the phone app arrive once and respect what was typed', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async ([src, sample]) => {
+    eval(src);
+    const back = (n) => { const d = new Date(localDateStr() + 'T12:00:00'); d.setDate(d.getDate() - n); return localDateStr(d); };
+    const day = (n, kg, bpm) => ({ ...sample, date: back(n), weight: { ...sample.weight, kg, at: new Date(back(n) + 'T07:30:00').getTime() }, rhr: { ...sample.rhr, bpm } });
+    WT.log = [{ id: 1, date: back(3), time: '07:00', weight: 72, waist: 80, note: '' }, { id: 2, date: back(2), time: '07:00', weight: 71.8, waist: null, note: '' }];
+    localStorage.setItem('gd_weight', JSON.stringify(WT.log));
+    const night = (n, x) => ({ date: back(n), hours: 7, hrv: null, rhr: null, ...x });
+    localStorage.setItem('gd_sleep_log', JSON.stringify([
+      ...[9, 8, 7, 6, 5, 4].map((n) => night(n, { rhr: 48 })), night(2, { rhr: 50 }), night(1), night(0)]));
+    localStorage.setItem('gd_wt_analysis', 'old');
+    window.FB = makeWatchFB([], []); window.FB_OK = true;
+    __db.health = Object.fromEntries([day(2, 70, 61), day(1, 71.5, 58), day(0, 95, 57)].map((d) => [d.date, d]));
+    const asked = [];
+    window.confirm = (t) => { asked.push(t); return false; };
+    await syncFromWatch(); await syncFromWatch();
+    const log = () => WT.log.map((e) => [e.date === back(2) ? 'typed' : e.date === back(1) ? 'scale' : e.date === back(0) ? 'odd' : 'old', e.weight]);
+    const sleep = JSON.parse(localStorage.getItem('gd_sleep_log')), row = (n) => sleep.find((s) => s.date === back(n));
+    const out = { log: log(), asked: asked.length, no: __db.health[back(0)].weightNo, profile: S.profile.weight, cache: localStorage.getItem('gd_wt_analysis'),
+      rhr: [2, 1, 0].map((n) => row(n).rhr),
+      base: [computeAutoRHRBaseline(back(0), 'auto'), (computeAutoRHRBaseline(back(0), 'typed') || {}).nights],
+      saved: __fbWrites.filter((x) => x[0] === 'saveWeight').length };
+    handleDeleteWeight(WT.log.find((e) => e.src === 'hc').id);
+    await syncFromWatch();
+    out.deleted = log();
+    // Saving the form keeps the mark that the value is not typed.
+    syncSleepLog({ ...row(1), rhrAuto: undefined });
+    out.kind = rhrKind(JSON.parse(localStorage.getItem('gd_sleep_log')).find((s) => s.date === back(1)));
+    return out;
+  }, [watchFBSource, require('./fixtures/watch/health.json')]);
+  assert.deepStrictEqual(r, { log: [['old', 72], ['typed', 71.8], ['scale', 71.5]], asked: 1, no: 95, profile: 71.5, cache: null,
+    rhr: [50, 58, 57], base: [null, 7], saved: 1, deleted: [['old', 72], ['typed', 71.8]], kind: 'auto' });
+  await noErrors(page, 'health days');
   await page.close();
 });
 
