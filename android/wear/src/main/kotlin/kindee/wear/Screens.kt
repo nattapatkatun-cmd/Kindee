@@ -90,10 +90,13 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
                 return@AppScaffold
             }
             val nav = rememberSwipeDismissableNavController()
+            val showFinish by model.showFinish.collectAsStateWithLifecycle()
+            LaunchedEffect(showFinish) { if (showFinish) nav.popBackStack("home", false) }
             SwipeDismissableNavHost(nav, startDestination = "home") {
                 composable("home") {
                     HomeScreen(
                         startPage = if (workout != null) PAGE_PROGRAM else PAGE_WATER,
+                        showProgram = showFinish,
                         water = {
                             WaterScreen(
                                 cloud,
@@ -119,6 +122,8 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
                                 onDiscard = model::discard,
                                 onOtherDays = { nav.navigate("days") },
                                 onSignOut = model.repo::signOut,
+                                showFinish = showFinish,
+                                onFinishShown = { model.showFinish.value = false },
                             )
                         },
                     )
@@ -187,8 +192,9 @@ fun SignInScreen(configured: Boolean, onSignIn: () -> Unit) = ScreenScaffold {
 
 /** Water, and one swipe to the left, today's programme. */
 @Composable
-fun HomeScreen(startPage: Int, water: @Composable () -> Unit, program: @Composable () -> Unit) {
+fun HomeScreen(startPage: Int, showProgram: Boolean = false, water: @Composable () -> Unit, program: @Composable () -> Unit) {
     val pages = rememberPagerState(initialPage = startPage) { 2 }
+    LaunchedEffect(showProgram) { if (showProgram) pages.scrollToPage(PAGE_PROGRAM) }
     HorizontalPagerScaffold(pagerState = pages) {
         HorizontalPager(state = pages) { page ->
             AnimatedPage(page, pages) { if (page == PAGE_WATER) water() else program() }
@@ -242,6 +248,8 @@ fun ProgramScreen(
     onDiscard: () -> Unit,
     onOtherDays: () -> Unit,
     onSignOut: () -> Unit,
+    showFinish: Boolean = false,
+    onFinishShown: () -> Unit = {},
 ) {
     val day = cloud.plan?.day(today)?.takeIf { it.exercises.isNotEmpty() }
     val exercises = workout?.exercises ?: day?.exercises.orEmpty().map { ExerciseLog(it) }
@@ -251,6 +259,12 @@ fun ProgramScreen(
     LaunchedEffect(saving) { if (saving) { delay(6_000); saving = false } }
 
     val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    LaunchedEffect(showFinish) {
+        if (showFinish) {
+            list.scrollToItem(exercises.size + 1)   // title, exercises, then the finish button
+            onFinishShown()
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         ProgramList(list, startButton = workout == null && day != null) {
             if (exercises.isEmpty()) {

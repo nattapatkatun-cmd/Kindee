@@ -1,6 +1,7 @@
 package kindee.wear
 
 import android.Manifest
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -18,6 +19,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handle(intent)
         setContent {
             KindeeWearApp(
                 model = model,
@@ -29,10 +31,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent) {
+        if (intent.action == ACTION_FINISH && model.workout.value != null) model.showFinish.value = true
+    }
+
     override fun onStart() {
         super.onStart()
         visible = true
         Notifications.cancelRestOver(this)
+        Notifications.cancelReminder(this)
         model.repo.listen()   // a new day may have begun since the app was last open
     }
 
@@ -58,6 +70,7 @@ class MainActivity : ComponentActivity() {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     companion object {
+        const val ACTION_FINISH = "kindee.wear.FINISH"
         @Volatile var visible = false
             private set
     }

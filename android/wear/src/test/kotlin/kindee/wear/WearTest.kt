@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performRotaryScrollInput
 import androidx.compose.ui.test.onRoot
@@ -101,7 +102,7 @@ class WearTest {
 
     @Test fun programStartsFromTheButtonOrFromAnExercise() {
         val started = mutableListOf<Int>()
-        show("3-program") { HomeScreen(1, {}) { Program(null, onStart = { day, i -> assertEquals(push, day); started += i }) } }
+        show("3-program") { HomeScreen(1, water = {}) { Program(null, onStart = { day, i -> assertEquals(push, day); started += i }) } }
         compose.onNodeWithText("เริ่มยกเวท").performClick()
         compose.onNodeWithText("Incline Dumbbell Bench Press").performClick()
         assertEquals(listOf(0, 1), started)
@@ -112,7 +113,7 @@ class WearTest {
         repeat(3) { w = w.logSet(0, 62.5, 8, 0) }
         val opened = mutableListOf<Int>()
         var finished = 0
-        show("7-in-progress") { HomeScreen(1, {}) { Program(w.logSet(1, 22.0, 10, 0), onExercise = { opened += it }, onFinish = { finished++ }) } }
+        show("7-in-progress") { HomeScreen(1, water = {}) { Program(w.logSet(1, 22.0, 10, 0), onExercise = { opened += it }, onFinish = { finished++ }) } }
         compose.onNodeWithText("1 จาก 4 ท่า").assertExists()
         compose.onNodeWithText("เริ่มยกเวท").assertDoesNotExist()
         repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }
@@ -234,7 +235,7 @@ class WearTest {
         model.adjustRest(15)
         assertEquals(model.workout.value!!.restEndsAt, alarms.peekNextScheduledAlarm()!!.alarmClockInfo!!.triggerTime)
         model.skipRest()
-        assertNull("skipping the rest cancels the alarm", alarms.peekNextScheduledAlarm())
+        assertNull("skipping the rest cancels its alarm", alarms.scheduledAlarms.find { it.alarmClockInfo != null })
 
         // Not signed in: nothing can be stored, so the workout must stay.
         var saved: Boolean? = null
@@ -244,6 +245,35 @@ class WearTest {
         assertEquals(1, model.workout.value!!.setCount)
         model.discard()
         assertNull(MainViewModel(app).workout.value)
+        assertEquals("no reminder is left behind", 0, alarms.scheduledAlarms.size)
+    }
+
+    @Test fun forgettingToFinishIsAskedAboutOnceAndLeadsToTheButton() {
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val notes = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val model = MainViewModel(app)
+        model.start(push)
+        assertEquals(0, alarms.scheduledAlarms.size)
+        model.logSet(0, 60.0, 8)
+        val reminder = alarms.scheduledAlarms.single { it.alarmClockInfo == null }
+        assertEquals(model.workout.value!!.restEndsAt + Workout.REMIND_MS, reminder.triggerAtMs)
+
+        ReminderReceiver().onReceive(app, Intent())
+        val note = notes.allNotifications.single { it.extras.getString("android.title") == "ยกเสร็จหรือยัง" }
+        assertEquals(MainActivity.ACTION_FINISH, shadowOf(note.contentIntent).savedIntent.action)
+        assertEquals("asking does not save or drop anything", 1, model.workout.value!!.setCount)
+        model.logSet(0, 60.0, 8)
+        assertTrue("a new set takes the question away", notes.allNotifications.none { it.extras.getString("android.title") == "ยกเสร็จหรือยัง" })
+
+        var shown = false
+        show("10-asked") {
+            HomeScreen(0, showProgram = true, water = {}) {
+                ProgramScreen(cloud, model.workout.value, 0, { _, _ -> }, {}, {}, {}, {}, {}, showFinish = true, onFinishShown = { shown = true })
+            }
+        }
+        compose.onNodeWithText("จบและบันทึก 2 เซ็ต").assertIsDisplayed()
+        assertTrue(shown)
+        model.discard()
     }
 
     @Test fun theEndOfARestVibratesAndNotifies() {

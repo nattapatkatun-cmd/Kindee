@@ -46,6 +46,12 @@ data class Workout(
 
     fun skipRest(): Workout = copy(restEndsAt = 0)
 
+    /**
+     * When to ask whether the workout is over: a few minutes after the rest, not after the set,
+     * or a two-minute rest would bring the question up in the middle of the next set. 0 = never.
+     */
+    fun remindAt(now: Long): Long = if (setCount == 0) 0 else maxOf(restEndsAt, now) + REMIND_MS
+
     /** Starting values for the next set: the set just done, else the last weight and the planned reps. */
     fun prefill(index: Int): Pair<Double, Int> {
         val ex = exercises[index]
@@ -78,6 +84,7 @@ data class Workout(
     fun encode(): String = json.encodeToString(serializer(), this)
 
     companion object {
+        const val REMIND_MS = 3 * 60 * 1000L
         const val END_GRACE_MS = 5 * 60 * 1000L
 
         fun start(day: PlanDay, now: Long) = Workout(now, day.theme, day.exercises.map { ExerciseLog(it) })

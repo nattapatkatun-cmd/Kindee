@@ -18,11 +18,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _workout = MutableStateFlow(Workout.decode(prefs.getString(KEY, null)))
     val workout: StateFlow<Workout?> = _workout
 
+    /** Set when the reminder is tapped: show the finish button. */
+    val showFinish = MutableStateFlow(false)
+
     private fun change(next: Workout?) {
         val before = _workout.value
         _workout.value = next
         prefs.edit().putString(KEY, next?.encode()).apply()
         if (next?.restEndsAt != before?.restEndsAt) RestAlarm.set(app, next?.restEndsAt ?: 0)
+        FinishReminder.set(app, next?.remindAt(now()) ?: 0)
         if (next == null) Notifications.hideWorkout(app)
         else if (next.setCount != before?.setCount) Notifications.showWorkout(app, next.setCount)
     }
