@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kindee.core.LibraryExercise
 import kindee.core.PlanDay
 import kindee.core.Workout
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun edit(f: (Workout) -> Workout) { _workout.value?.let { change(f(it)) } }
 
     fun start(day: PlanDay) { if (_workout.value == null) change(Workout.start(day, now())) }
+
+    /** Adds to the workout, starting one if there is none. Returns where the exercise is. */
+    fun add(ex: LibraryExercise, day: PlanDay): Int {
+        start(day)
+        edit { it.add(ex) }
+        return _workout.value!!.exercises.lastIndex
+    }
+
+    fun swap(index: Int, ex: LibraryExercise): Int {
+        val (next, at) = _workout.value?.swap(index, ex) ?: return index
+        change(next)
+        return at
+    }
+
     fun logSet(index: Int, weight: Double, reps: Int) = edit { it.logSet(index, weight, reps, now()) }
     fun undoSet(index: Int) = edit { it.undoSet(index) }
     fun adjustRest(deltaSec: Int) = edit { it.adjustRest(deltaSec, now()) }

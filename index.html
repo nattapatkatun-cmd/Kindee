@@ -8101,6 +8101,7 @@ function addCustomExerciseFromSearch() {
   var id = ensureCustomExercise(name);
   if (!id) return;
   if (inp) inp.value = '';
+  publishWatchPlan();   // the watch offers the same list
   renderExList();
   openExSheet(id);
 }
@@ -8108,6 +8109,7 @@ function deleteCustomExercise(id) {
   if (!confirm('ลบท่ากำหนดเองนี้ออกจากรายการ? (ประวัติที่บันทึกไว้ยังอยู่)')) return;
   var hidden = getDeletedCustomExIds();
   if (hidden.indexOf(id) < 0) setDeletedCustomExIds(hidden.concat([id]));
+  publishWatchPlan();
   renderExList();
 }
 // Self-heal: rebuild custom defs from strength log entries (survives cache clear)
@@ -15239,24 +15241,39 @@ function disconnectPolar() {
 var WATCH_SYNC_MIN_GAP_MS = 20 * 1000;
 var _watch = { busy: false, last: 0, seen: {} };
 
+// The best set of each exercise's last session (what the exercise sheet pre-fills), read in one
+// pass: the watch is sent every exercise, and getExLastSession() re-reads the log for each.
+function lastBestSets() {
+  var by = {};
+  getStrengthLog().forEach(function(e){
+    var b = by[e.exerciseId];
+    if (!b || e.date > b.date || (e.date === b.date && e.e1RM > b.e1RM)) by[e.exerciseId] = e;
+  });
+  return by;
+}
 function buildWatchPlan() {
-  var plan = getSavedPlanObj(), out = [];
+  var plan = getSavedPlanObj(), out = [], bests = lastBestSets(), hidden = getDeletedCustomExIds();
+  var weightOf = function(id){ var b = id && bests[id]; return b ? (+b.weight || 0) : null; };
+  var repsOf = function(id){ var b = id && bests[id]; return b ? (+b.reps || null) : null; };
   PLAN_DAY_NAMES.forEach(function(name, dow){
     var day = plan && plan.days.find(function(d){ return d.day === name; });
     if (!day) return;
     var exs = (day.exercises || []).filter(function(ex){ return ex && ex.name && ex.type !== 'cardio' && !ex.duration_min; });
     out.push({ dow: dow, theme: day.theme || '', exercises: exs.map(function(ex){
       var id = matchExerciseId(ex.name), def = id && getExById(id);
-      var last = id && getExLastSession(id);
-      // Same pre-fill as the exercise sheet: the best set of the last session.
-      var best = last && last.length ? last.reduce(function(b,s){ return s.e1RM > b.e1RM ? s : b; }, last[0]) : null;
       return { exerciseId: id || null, name: def ? def.name : ex.name,
         sets: parseInt(ex.sets, 10) || 3, reps: parseInt(ex.reps, 10) || 10,
         restSec: REST_SEC[def ? exerciseTier(def) : guessExerciseTier(ex.name)],
-        lastWeight: best ? (+best.weight || 0) : null, lastReps: best ? (+best.reps || null) : null };
+        lastWeight: weightOf(id), lastReps: repsOf(id) };
     }) });
   });
-  return { v: 1, waterGoalMl: getWaterGoalMl(), days: out };
+  // The same list as the exercise picker, for swapping or adding one on the watch.
+  var library = EXERCISE_DB.concat(getCustomExercises()).filter(function(ex){ return hidden.indexOf(ex.id) < 0; }).map(function(ex){
+    return { exerciseId: ex.id, name: ex.name, group: ex.group || 'custom', muscle: ex.muscle || '',
+      reps: repsOf(ex.id) || repRangeFor(ex).max, restSec: REST_SEC[exerciseTier(ex)],
+      lastWeight: weightOf(ex.id), lastReps: repsOf(ex.id) };
+  });
+  return { v: 1, waterGoalMl: getWaterGoalMl(), days: out, library: library };
 }
 // Uploads only when something the watch shows has changed. Runs from save paths, so it must
 // never throw into them.

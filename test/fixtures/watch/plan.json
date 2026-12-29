@@ -7,5 +7,9 @@
       { "exerciseId": null, "name": "Zottman Wrist Roller", "sets": 2, "reps": 12, "restSec": 75, "lastWeight": null, "lastReps": null }
     ] },
     { "dow": 1, "theme": "พัก", "exercises": [] }
+  ],
+  "library": [
+    { "exerciseId": "bench-press", "name": "Bench Press", "group": "push", "muscle": "Chest", "reps": 8, "restSec": 120, "lastWeight": 60, "lastReps": 8 },
+    { "exerciseId": "custom-zercher", "name": "Zercher", "group": "custom", "muscle": "Custom", "reps": 15, "restSec": 75, "lastWeight": null, "lastReps": null }
   ]
 }

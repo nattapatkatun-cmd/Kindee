@@ -1223,7 +1223,18 @@ test('the watch plan carries last weights and rest times, and uploads only on ch
     saveStrengthLog([{ id: 1, date: '2026-12-20', exerciseId: ex.id, weight: 55, reps: 7, e1RM: 68 }]);
     publishWatchPlan(); publishWatchPlan();
     const up = __fbWrites.filter((x) => x[0] === 'saveSetting' && x[1] === 'watchPlan');
-    return { n: up.length, days: up[0][2].days.length, sunday: up[0][2].days[0], id: ex.id, name: ex.name, goal: up[0][2].waterGoalMl === getWaterGoalMl() };
+    return { n: up.length, days: up[0][2].days.length, sunday: up[0][2].days[0], id: ex.id, name: ex.name, goal: up[0][2].waterGoalMl === getWaterGoalMl(),
+      library: up[0][2].library, dbSize: EXERCISE_DB.length,
+      custom: (() => {
+        const last = () => __fbWrites.filter((x) => x[0] === 'saveSetting' && x[1] === 'watchPlan').pop()[2].library;
+        const mine = () => last().filter((e) => e.group === 'custom').map((e) => e.name);
+        document.getElementById('ex-search-input').value = 'Zercher';
+        addCustomExerciseFromSearch();
+        const added = mine();
+        window.confirm = () => true;
+        deleteCustomExercise('custom-zercher');
+        return [added, mine()];
+      })() };
   }, watchFBSource);
   assert.strictEqual(r.n, 1);
   assert.strictEqual(r.days, 7);
@@ -1235,6 +1246,11 @@ test('the watch plan carries last weights and rest times, and uploads only on ch
   const sample = require('./fixtures/watch/plan.json');
   assert.deepStrictEqual(shape(r.sunday), shape(sample.days[0]));
   assert.deepStrictEqual(shape(r.sunday.exercises[0]), shape(sample.days[0].exercises[0]));
+  assert.deepStrictEqual(shape(r.library.find((e) => e.exerciseId === r.id)), shape(sample.library[0]));
+  assert.ok(r.library.length >= r.dbSize, 'every exercise of the picker is offered');
+  const lifted = r.library.find((e) => e.exerciseId === r.id);
+  assert.deepStrictEqual([lifted.lastWeight, lifted.reps, lifted.restSec], [55, 7, 120]);
+  assert.deepStrictEqual(r.custom, [['Zercher'], []], 'own exercises come and go with the picker');
   await noErrors(page, 'watch plan');
   await page.close();
 });

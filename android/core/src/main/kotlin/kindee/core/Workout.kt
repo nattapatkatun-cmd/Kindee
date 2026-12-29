@@ -39,6 +39,20 @@ data class Workout(
         )
     }
 
+    fun add(ex: LibraryExercise): Workout = copy(exercises = exercises + ExerciseLog(ex.toPlan()))
+
+    /**
+     * Another exercise for the sets still to do. Sets already done stay with the exercise they were
+     * done on, and the new one follows it. Returns where the new one is.
+     */
+    fun swap(index: Int, ex: LibraryExercise): Pair<Workout, Int> {
+        val old = exercises[index]
+        val new = ExerciseLog(ex.toPlan(sets = (old.plan.sets - old.sets.size).coerceAtLeast(1)))
+        if (old.sets.isEmpty()) return copy(exercises = exercises.replace(index, new)) to index
+        val finished = old.copy(plan = old.plan.copy(sets = old.sets.size))
+        return copy(exercises = exercises.take(index) + finished + new + exercises.drop(index + 1)) to index + 1
+    }
+
     /** Takes back the last set of one exercise, and the rest it started. */
     fun undoSet(index: Int): Workout {
         val ex = exercises[index]

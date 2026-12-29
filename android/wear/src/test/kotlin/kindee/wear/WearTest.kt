@@ -45,6 +45,7 @@ import androidx.wear.protolayout.expression.VersionBuilders
 import androidx.wear.tiles.renderer.TileRenderer
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kindee.core.LibraryExercise
 import kindee.core.PlanDay
 import kindee.core.PlanExercise
 import kindee.core.WatchPlan
@@ -167,6 +168,55 @@ class WearTest {
         compose.onNodeWithText("65").assertExists()
         compose.onNodeWithText("รวม 455 kg").assertExists()
         shot("6-next-set")
+    }
+
+    private val library = listOf(
+        LibraryExercise("bench-press", "Bench Press", "push", "Chest", 8, 120, 62.5, 8),
+        LibraryExercise("ohp", "Overhead Press", "push", "Shoulders", 8, 120),
+        LibraryExercise("machine-press", "Chest Press Machine", "push", "Chest", 8, 120),
+        LibraryExercise("db-bench", "Dumbbell Bench Press", "push", "Chest", 9, 120, 24.0, 9),
+        LibraryExercise("squat", "Barbell Squat", "legs", "Quads/Glutes", 8, 120),
+    )
+    private val withLibrary = cloud.copy(plan = cloud.plan!!.copy(library = library))
+
+    @Test fun swapStartsInTheSameGroup() {
+        val picked = mutableListOf<String>()
+        var swaps = 0
+        var picking by mutableStateOf(false)
+        show("15-swap-button") {
+            if (!picking) ExerciseScreen(Workout.start(push, 0), 0, 124, { _, _ -> }, {}, {}, {}, onSwap = { swaps++ })
+            else PickScreen(withLibrary.plan!!, push.exercises, push.exercises[0]) { picked += it.exerciseId }
+        }
+        compose.onNodeWithText("เปลี่ยนท่า").performClick()
+        assertEquals(1, swaps)
+        picking = true
+        shot("16-pick")
+        compose.onNodeWithText("Bench Press").assertDoesNotExist()   // already in the workout
+        compose.onNodeWithText("Chest · 24 × 9").assertExists()
+        compose.onNodeWithText("Dumbbell Bench Press").performClick()
+        assertEquals(listOf("db-bench"), picked)
+    }
+
+    @Test fun addAsksForTheGroupFirst() {
+        val picked = mutableListOf<String>()
+        show("17-pick-group") { PickScreen(withLibrary.plan!!, push.exercises, null) { picked += it.exerciseId } }
+        compose.onNodeWithText("Core").assertDoesNotExist()   // nothing in it
+        compose.onNodeWithText("Legs").performClick()
+        compose.onNodeWithText("Barbell Squat").performClick()
+        assertEquals(listOf("squat"), picked)
+    }
+
+    @Test fun aRestDayCanStillStartAWorkout() {
+        var adds = 0
+        show("18-rest-day") { ProgramScreen(withLibrary, null, 1, { _, _ -> }, {}, {}, {}, {}, {}, onAdd = { adds++ }) }
+        compose.onNodeWithText("เลือกท่าเอง").performClick()
+        assertEquals(1, adds)
+        val model = MainViewModel(app)
+        assertEquals(0, model.add(library[4], PlanDay(1, "พัก")))
+        assertEquals("squat", model.workout.value!!.exercises.single().plan.exerciseId)
+        assertEquals(0, model.swap(0, library[1]))
+        assertEquals("Overhead Press", MainViewModel(app).workout.value!!.exercises.single().plan.name)
+        model.discard()
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -323,7 +373,7 @@ class WearTest {
         var shown = false
         show("10-asked") {
             HomeScreen(rememberPagerState(0) { 2 }, showProgram = true, water = {}) {
-                ProgramScreen(cloud, model.workout.value, 0, { _, _ -> }, {}, {}, {}, {}, {}, showFinish = true, onFinishShown = { shown = true })
+                ProgramScreen(withLibrary, model.workout.value, 0, { _, _ -> }, {}, {}, {}, {}, {}, showFinish = true, onFinishShown = { shown = true })
             }
         }
         compose.onNodeWithText("จบและบันทึก 2 เซ็ต").assertIsDisplayed()

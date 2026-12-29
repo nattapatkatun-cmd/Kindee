@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,7 +65,10 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import kindee.core.ExerciseLog
+import kindee.core.LibraryExercise
 import kindee.core.PlanDay
+import kindee.core.PlanExercise
+import kindee.core.WatchPlan
 import kindee.core.Workout
 import kindee.core.appDay
 import kindee.core.dow
@@ -130,6 +134,7 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
                                     }
                                 },
                                 onDiscard = model::discard,
+                                onAdd = { nav.navigate("pick/-1") },
                                 onOtherDays = { nav.navigate("days") },
                                 onSignOut = model.repo::signOut,
                                 showFinish = showFinish,
@@ -155,7 +160,26 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
                             onUndo = { model.undoSet(index) },
                             onAdjustRest = model::adjustRest,
                             onSkipRest = model::skipRest,
+                            onSwap = if (cloud.plan?.library.isNullOrEmpty()) null else ({ nav.navigate("pick/$index") }),
                         )
+                    }
+                }
+                // -1 adds an exercise, anything else replaces that one.
+                composable("pick/{index}") { entry ->
+                    val index = entry.arguments?.getString("index")?.toIntOrNull() ?: -1
+                    val plan = cloud.plan ?: return@composable
+                    val today = appDay(System.currentTimeMillis()).dow()
+                    val day = plan.day(today)?.takeIf { it.exercises.isNotEmpty() } ?: PlanDay(today)
+                    PickScreen(
+                        plan,
+                        inUse = workout?.exercises?.map { it.plan } ?: day.exercises,
+                        replacing = workout?.exercises?.getOrNull(index)?.plan,
+                    ) { picked ->
+                        if (workout == null) onWorkoutStart()
+                        val at = if (index < 0) model.add(picked, day) else model.swap(index, picked)
+                        // A new entry: the old one would bring back the weight typed for the old exercise.
+                        nav.popBackStack("home", false)
+                        nav.navigate("exercise/$at")
                     }
                 }
             }
@@ -257,6 +281,7 @@ fun ProgramScreen(
     onDiscard: () -> Unit,
     onOtherDays: () -> Unit,
     onSignOut: () -> Unit,
+    onAdd: () -> Unit = {},
     showFinish: Boolean = false,
     onFinishShown: () -> Unit = {},
 ) {
@@ -267,10 +292,11 @@ fun ProgramScreen(
     // Saving failed if the workout is still here; allow another try.
     LaunchedEffect(saving) { if (saving) { delay(6_000); saving = false } }
 
+    val canAdd = !cloud.plan?.library.isNullOrEmpty()
     val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
     LaunchedEffect(showFinish) {
         if (showFinish) {
-            list.scrollToItem(exercises.size + 1)   // title, exercises, then the finish button
+            list.scrollToItem(exercises.size + if (canAdd) 2 else 1)   // title, exercises, "add", then the finish button
             onFinishShown()
         }
     }
@@ -311,6 +337,9 @@ fun ProgramScreen(
                 itemsIndexed(exercises) { i, ex ->
                     ExerciseRow(ex) { if (workout != null) onExercise(i) else day?.let { onStart(it, i) } }
                 }
+            }
+            if (canAdd) item {
+                Pill(if (exercises.isEmpty()) "เลือกท่าเอง" else "เพิ่มท่า", icon = R.drawable.ic_add, color = Color(0xFFD5C7FF), onClick = onAdd)
             }
             if (workout != null) {
                 if (workout.setCount > 0) item {
@@ -383,6 +412,38 @@ fun DaysScreen(days: List<PlanDay>, onDay: (PlanDay) -> Unit) = ListScreen {
     }
 }
 
+private val GROUPS = listOf("push" to "Push", "pull" to "Pull", "legs" to "Legs", "core" to "Core", "custom" to "ท่าที่เพิ่มเอง")
+
+/** The app's own exercises, one group at a time. Creating one is left to the phone. */
+@Composable
+fun PickScreen(plan: WatchPlan, inUse: List<PlanExercise>, replacing: PlanExercise?, onPick: (LibraryExercise) -> Unit) {
+    var group by rememberSaveable { mutableStateOf(replacing?.let(plan::entry)?.group) }
+    var picked by remember { mutableStateOf(false) }   // the list stays under the finger while it closes
+    val open = group
+    key(open) {
+        ListScreen {
+            item { ListHeader { Text(if (replacing == null) "เพิ่มท่า" else "เปลี่ยนท่า") } }
+            if (open == null) {
+                items(GROUPS.filter { (id, _) -> plan.choices(id, inUse).isNotEmpty() }) { (id, name) ->
+                    FilledTonalButton(onClick = { group = id }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+                }
+            } else {
+                items(plan.choices(open, inUse, replacing)) { ex ->
+                    FilledTonalButton(
+                        onClick = { if (!picked) { picked = true; onPick(ex) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        secondaryLabel = {
+                            val last = ex.lastReps?.let { " · ${formatWeight(ex.lastWeight ?: 0.0)} × $it" }.orEmpty()
+                            Text(ex.muscle + last, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                    ) { Text(ex.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
+                item { Pill("หมวดอื่น", fill = Color.Transparent, color = Muted) { group = null } }
+            }
+        }
+    }
+}
+
 @Composable
 fun ExerciseScreen(
     workout: Workout,
@@ -392,6 +453,7 @@ fun ExerciseScreen(
     onUndo: () -> Unit,
     onAdjustRest: (Int) -> Unit,
     onSkipRest: () -> Unit,
+    onSwap: (() -> Unit)? = null,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(workout.restEndsAt) {
@@ -404,12 +466,12 @@ fun ExerciseScreen(
     if (workout.restLeftMs(now) > 0) {
         RestScreen(workout, index, now, onAdjustRest, onSkipRest, onUndo)
     } else {
-        SetScreen(workout, index, bpm, onLog)
+        SetScreen(workout, index, bpm, onLog, onSwap)
     }
 }
 
 @Composable
-private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, Int) -> Unit) {
+private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, Int) -> Unit, onSwap: (() -> Unit)?) {
     val ex = workout.exercises[index]
     val number = ex.sets.size + 1
     val start = workout.prefill(index)
@@ -449,10 +511,18 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
                 ex.plan.name, Modifier.padding(horizontal = 26.dp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
             )
-            Pill(
-                if (ex.done) "เซ็ต $number (แผน ${ex.plan.sets})" else "เซ็ต $number จาก ${ex.plan.sets}",
-                color = Color(0xFFD5C7FF), style = MaterialTheme.typography.labelSmall, padH = 10.dp, padV = 3.dp,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Pill(
+                    if (ex.done) "เซ็ต $number (แผน ${ex.plan.sets})" else "เซ็ต $number จาก ${ex.plan.sets}",
+                    color = Color(0xFFD5C7FF), style = MaterialTheme.typography.labelSmall, padH = 10.dp, padV = 5.dp,
+                )
+                onSwap?.let {
+                    Pill(
+                        "เปลี่ยนท่า", icon = R.drawable.ic_swap, fill = Color.Transparent, outline = Color(0xFF4A4458),
+                        style = MaterialTheme.typography.labelSmall, padH = 8.dp, padV = 5.dp, onClick = it,
+                    )
+                }
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
