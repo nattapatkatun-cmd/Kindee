@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kindee-v13';
+const CACHE_NAME = 'kindee-v14';
 const STATIC_ASSETS = [
   '/Kindee/',
   '/Kindee/index.html',

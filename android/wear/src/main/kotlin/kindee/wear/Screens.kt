@@ -39,11 +39,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.foundation.CurvedLayout
-import androidx.wear.compose.foundation.CurvedTextStyle
-import androidx.wear.compose.foundation.basicCurvedText
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
@@ -489,22 +485,20 @@ private fun RestScreen(
     val total = maxOf(ex.plan.restSec * 1000L, left)
     val (kg, reps) = workout.prefill(index)
     val weight = if (kg > 0) "${formatWeight(kg)} kg" else formatWeight(kg)
-    // No clock here: its place is taken by what comes next.
+    // No clock here: the ring runs through its place.
     ScreenScaffold(timeText = {}) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             RestRing(left.toFloat() / total, Modifier.fillMaxSize())
-            CurvedLayout(Modifier.fillMaxSize().padding(11.dp)) {
-                basicCurvedText(
-                    if (ex.done) "ครบ ${ex.plan.sets} เซ็ตแล้ว" else "ถัดไป: เซ็ต ${ex.sets.size + 1} ($weight × $reps)",
-                    CurvedTextStyle(fontSize = 11.sp, color = Muted),
-                )
-            }
             Column(
-                Modifier.padding(top = 24.dp),
+                Modifier.padding(top = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text("พักระหว่างเซ็ต", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    if (ex.done) "ครบ ${ex.plan.sets} เซ็ตแล้ว" else "ถัดไป: เซ็ต ${ex.sets.size + 1} ($weight × $reps)",
+                    color = Muted, style = MaterialTheme.typography.bodyExtraSmall, maxLines = 1,
+                )
                 Text(formatRest(left), style = MaterialTheme.typography.numeralLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     val edge = Color(0xFF4A4458)

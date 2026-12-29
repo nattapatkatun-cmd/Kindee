@@ -9,6 +9,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.VibratorManager
@@ -150,6 +151,24 @@ class WearTest {
         compose.onNodeWithText("65").assertExists()
         compose.onNodeWithText("รวม 455 kg").assertExists()
         shot("6-next-set")
+    }
+
+    @Test fun restWithTheLongestText() {
+        val now = System.currentTimeMillis()
+        compose.mainClock.autoAdvance = false
+        show("9-rest-long") { ExerciseScreen(Workout.start(push, now).logSet(0, 102.5, 12, now), 0, null, { _, _ -> }, {}, {}, {}) }
+        compose.mainClock.advanceTimeBy(2_000)   // the clock from the previous screen fades out
+        shot("9-rest-long")
+        compose.onNodeWithText("ถัดไป: เซ็ต 2 (102.5 kg × 12)").assertExists()
+    }
+
+    @Test fun launcherIcon() {
+        val icon = app.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        assertNotNull(icon.monochrome)
+        icon.setBounds(0, 0, 432, 432)
+        val out = Bitmap.createBitmap(432, 432, Bitmap.Config.ARGB_8888)
+        icon.draw(Canvas(out))
+        File("build/screens").apply { mkdirs() }.resolve("icon.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test fun pulseIsReadOnlyWithPermissionAndSkinContact() {
