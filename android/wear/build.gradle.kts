@@ -35,6 +35,8 @@ dependencies {
     implementation("androidx.wear.compose:compose-material3:1.7.2")
     implementation("androidx.wear.compose:compose-navigation:1.7.2")
     implementation("androidx.wear:wear-ongoing:1.1.1")
+    implementation("androidx.wear.tiles:tiles:1.6.2")
+    implementation("androidx.wear.protolayout:protolayout-material3:1.4.2")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.credentials:credentials:1.6.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
@@ -45,6 +47,7 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    debugImplementation("androidx.wear.tiles:tiles-renderer:1.6.2")
     testImplementation("androidx.test:core-ktx:1.7.0")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.11.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.11.0")

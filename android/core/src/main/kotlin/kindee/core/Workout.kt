@@ -25,6 +25,10 @@ data class Workout(
 ) {
     val setCount: Int get() = exercises.sumOf { it.sets.size }
 
+    /** The exercise last worked on, or null before the first set. */
+    val lastIndex: Int? get() = exercises.indices.filter { exercises[it].sets.isNotEmpty() }
+        .maxByOrNull { exercises[it].sets.last().at }
+
     fun restLeftMs(now: Long): Long = (restEndsAt - now).coerceAtLeast(0)
 
     fun logSet(index: Int, weight: Double, reps: Int, now: Long): Workout {
@@ -33,6 +37,20 @@ data class Workout(
             exercises = exercises.replace(index, ex.copy(sets = ex.sets + LoggedSet(weight, reps, now))),
             restEndsAt = now + ex.plan.restSec * 1000L,
         )
+    }
+
+    fun add(ex: LibraryExercise): Workout = copy(exercises = exercises + ExerciseLog(ex.toPlan()))
+
+    /**
+     * Another exercise for the sets still to do. Sets already done stay with the exercise they were
+     * done on, and the new one follows it. Returns where the new one is.
+     */
+    fun swap(index: Int, ex: LibraryExercise): Pair<Workout, Int> {
+        val old = exercises[index]
+        val new = ExerciseLog(ex.toPlan(sets = (old.plan.sets - old.sets.size).coerceAtLeast(1)))
+        if (old.sets.isEmpty()) return copy(exercises = exercises.replace(index, new)) to index
+        val finished = old.copy(plan = old.plan.copy(sets = old.sets.size))
+        return copy(exercises = exercises.take(index) + finished + new + exercises.drop(index + 1)) to index + 1
     }
 
     /** Takes back the last set of one exercise, and the rest it started. */
@@ -45,6 +63,12 @@ data class Workout(
         if (restLeftMs(now) == 0L) this else copy(restEndsAt = (restEndsAt + deltaSec * 1000L).coerceAtLeast(now))
 
     fun skipRest(): Workout = copy(restEndsAt = 0)
+
+    /**
+     * When to ask whether the workout is over: a few minutes after the rest, not after the set,
+     * or a two-minute rest would bring the question up in the middle of the next set. 0 = never.
+     */
+    fun remindAt(now: Long): Long = if (setCount == 0) 0 else maxOf(restEndsAt, now) + REMIND_MS
 
     /** Starting values for the next set: the set just done, else the last weight and the planned reps. */
     fun prefill(index: Int): Pair<Double, Int> {
@@ -78,6 +102,7 @@ data class Workout(
     fun encode(): String = json.encodeToString(serializer(), this)
 
     companion object {
+        const val REMIND_MS = 3 * 60 * 1000L
         const val END_GRACE_MS = 5 * 60 * 1000L
 
         fun start(day: PlanDay, now: Long) = Workout(now, day.theme, day.exercises.map { ExerciseLog(it) })

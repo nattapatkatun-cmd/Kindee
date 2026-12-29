@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">กินดี</string>
+    <string name="tile_label">น้ำและยกเวท</string>
+    <string name="tile_description">เพิ่มน้ำโดยไม่ต้องเปิดแอป และทางลัดไปแผนวันนี้</string>
 </resources>

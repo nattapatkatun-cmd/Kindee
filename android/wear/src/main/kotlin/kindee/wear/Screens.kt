@@ -1,5 +1,6 @@
 package kindee.wear
 
+import android.view.ViewConfiguration
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,6 +37,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +50,7 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.AppScaffold
@@ -61,7 +65,10 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import kindee.core.ExerciseLog
+import kindee.core.LibraryExercise
 import kindee.core.PlanDay
+import kindee.core.PlanExercise
+import kindee.core.WatchPlan
 import kindee.core.Workout
 import kindee.core.appDay
 import kindee.core.dow
@@ -88,10 +95,22 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
                 return@AppScaffold
             }
             val nav = rememberSwipeDismissableNavController()
+            val showFinish by model.showFinish.collectAsStateWithLifecycle()
+            LaunchedEffect(showFinish) { if (showFinish) nav.popBackStack("home", false) }
+            val pages = rememberPagerState(initialPage = if (workout != null) PAGE_PROGRAM else PAGE_WATER) { 2 }
+            val open by model.open.collectAsStateWithLifecycle()
+            LaunchedEffect(open) {
+                val page = open ?: return@LaunchedEffect
+                nav.popBackStack("home", false)
+                pages.scrollToPage(if (page == MainActivity.OPEN_PROGRAM) PAGE_PROGRAM else PAGE_WATER)
+                if (page == MainActivity.OPEN_PROGRAM) workout?.lastIndex?.let { nav.navigate("exercise/$it") }
+                model.open.value = null
+            }
             SwipeDismissableNavHost(nav, startDestination = "home") {
                 composable("home") {
                     HomeScreen(
-                        startPage = if (workout != null) PAGE_PROGRAM else PAGE_WATER,
+                        pages = pages,
+                        showProgram = showFinish,
                         water = {
                             WaterScreen(
                                 cloud,
@@ -115,8 +134,11 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
                                     }
                                 },
                                 onDiscard = model::discard,
+                                onAdd = { nav.navigate("pick/-1") },
                                 onOtherDays = { nav.navigate("days") },
                                 onSignOut = model.repo::signOut,
+                                showFinish = showFinish,
+                                onFinishShown = { model.showFinish.value = false },
                             )
                         },
                     )
@@ -138,7 +160,26 @@ fun KindeeWearApp(model: MainViewModel, onSignIn: () -> Unit, onWorkoutStart: ()
                             onUndo = { model.undoSet(index) },
                             onAdjustRest = model::adjustRest,
                             onSkipRest = model::skipRest,
+                            onSwap = if (cloud.plan?.library.isNullOrEmpty()) null else ({ nav.navigate("pick/$index") }),
                         )
+                    }
+                }
+                // -1 adds an exercise, anything else replaces that one.
+                composable("pick/{index}") { entry ->
+                    val index = entry.arguments?.getString("index")?.toIntOrNull() ?: -1
+                    val plan = cloud.plan ?: return@composable
+                    val today = appDay(System.currentTimeMillis()).dow()
+                    val day = plan.day(today)?.takeIf { it.exercises.isNotEmpty() } ?: PlanDay(today)
+                    PickScreen(
+                        plan,
+                        inUse = workout?.exercises?.map { it.plan } ?: day.exercises,
+                        replacing = workout?.exercises?.getOrNull(index)?.plan,
+                    ) { picked ->
+                        if (workout == null) onWorkoutStart()
+                        val at = if (index < 0) model.add(picked, day) else model.swap(index, picked)
+                        // A new entry: the old one would bring back the weight typed for the old exercise.
+                        nav.popBackStack("home", false)
+                        nav.navigate("exercise/$at")
                     }
                 }
             }
@@ -185,8 +226,8 @@ fun SignInScreen(configured: Boolean, onSignIn: () -> Unit) = ScreenScaffold {
 
 /** Water, and one swipe to the left, today's programme. */
 @Composable
-fun HomeScreen(startPage: Int, water: @Composable () -> Unit, program: @Composable () -> Unit) {
-    val pages = rememberPagerState(initialPage = startPage) { 2 }
+fun HomeScreen(pages: PagerState, showProgram: Boolean = false, water: @Composable () -> Unit, program: @Composable () -> Unit) {
+    LaunchedEffect(showProgram) { if (showProgram) pages.scrollToPage(PAGE_PROGRAM) }
     HorizontalPagerScaffold(pagerState = pages) {
         HorizontalPager(state = pages) { page ->
             AnimatedPage(page, pages) { if (page == PAGE_WATER) water() else program() }
@@ -240,6 +281,9 @@ fun ProgramScreen(
     onDiscard: () -> Unit,
     onOtherDays: () -> Unit,
     onSignOut: () -> Unit,
+    onAdd: () -> Unit = {},
+    showFinish: Boolean = false,
+    onFinishShown: () -> Unit = {},
 ) {
     val day = cloud.plan?.day(today)?.takeIf { it.exercises.isNotEmpty() }
     val exercises = workout?.exercises ?: day?.exercises.orEmpty().map { ExerciseLog(it) }
@@ -248,7 +292,14 @@ fun ProgramScreen(
     // Saving failed if the workout is still here; allow another try.
     LaunchedEffect(saving) { if (saving) { delay(6_000); saving = false } }
 
+    val canAdd = !cloud.plan?.library.isNullOrEmpty()
     val list = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    LaunchedEffect(showFinish) {
+        if (showFinish) {
+            list.scrollToItem(exercises.size + if (canAdd) 2 else 1)   // title, exercises, "add", then the finish button
+            onFinishShown()
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         ProgramList(list, startButton = workout == null && day != null) {
             if (exercises.isEmpty()) {
@@ -286,6 +337,9 @@ fun ProgramScreen(
                 itemsIndexed(exercises) { i, ex ->
                     ExerciseRow(ex) { if (workout != null) onExercise(i) else day?.let { onStart(it, i) } }
                 }
+            }
+            if (canAdd) item {
+                Pill(if (exercises.isEmpty()) "เลือกท่าเอง" else "เพิ่มท่า", icon = R.drawable.ic_add, color = Color(0xFFD5C7FF), onClick = onAdd)
             }
             if (workout != null) {
                 if (workout.setCount > 0) item {
@@ -358,6 +412,38 @@ fun DaysScreen(days: List<PlanDay>, onDay: (PlanDay) -> Unit) = ListScreen {
     }
 }
 
+private val GROUPS = listOf("push" to "Push", "pull" to "Pull", "legs" to "Legs", "core" to "Core", "custom" to "ท่าที่เพิ่มเอง")
+
+/** The app's own exercises, one group at a time. Creating one is left to the phone. */
+@Composable
+fun PickScreen(plan: WatchPlan, inUse: List<PlanExercise>, replacing: PlanExercise?, onPick: (LibraryExercise) -> Unit) {
+    var group by rememberSaveable { mutableStateOf(replacing?.let(plan::entry)?.group) }
+    var picked by remember { mutableStateOf(false) }   // the list stays under the finger while it closes
+    val open = group
+    key(open) {
+        ListScreen {
+            item { ListHeader { Text(if (replacing == null) "เพิ่มท่า" else "เปลี่ยนท่า") } }
+            if (open == null) {
+                items(GROUPS.filter { (id, _) -> plan.choices(id, inUse).isNotEmpty() }) { (id, name) ->
+                    FilledTonalButton(onClick = { group = id }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+                }
+            } else {
+                items(plan.choices(open, inUse, replacing)) { ex ->
+                    FilledTonalButton(
+                        onClick = { if (!picked) { picked = true; onPick(ex) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        secondaryLabel = {
+                            val last = ex.lastReps?.let { " · ${formatWeight(ex.lastWeight ?: 0.0)} × $it" }.orEmpty()
+                            Text(ex.muscle + last, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                    ) { Text(ex.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
+                item { Pill("หมวดอื่น", fill = Color.Transparent, color = Muted) { group = null } }
+            }
+        }
+    }
+}
+
 @Composable
 fun ExerciseScreen(
     workout: Workout,
@@ -367,6 +453,7 @@ fun ExerciseScreen(
     onUndo: () -> Unit,
     onAdjustRest: (Int) -> Unit,
     onSkipRest: () -> Unit,
+    onSwap: (() -> Unit)? = null,
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(workout.restEndsAt) {
@@ -379,12 +466,12 @@ fun ExerciseScreen(
     if (workout.restLeftMs(now) > 0) {
         RestScreen(workout, index, now, onAdjustRest, onSkipRest, onUndo)
     } else {
-        SetScreen(workout, index, bpm, onLog)
+        SetScreen(workout, index, bpm, onLog, onSwap)
     }
 }
 
 @Composable
-private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, Int) -> Unit) {
+private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, Int) -> Unit, onSwap: (() -> Unit)?) {
     val ex = workout.exercises[index]
     val number = ex.sets.size + 1
     val start = workout.prefill(index)
@@ -393,12 +480,15 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
     var reps by rememberSaveable(index, ex.sets.size) { mutableIntStateOf(start.second) }
     var editReps by rememberSaveable(index) { mutableStateOf(false) }
     var turned by remember { mutableFloatStateOf(0f) }
+    // What the system reports for one tick of the bezel; it depends on the screen's density.
+    val context = LocalContext.current
+    val pxPerTick = remember { ViewConfiguration.get(context).scaledVerticalScrollFactor }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    fun step(up: Boolean, bezel: Boolean) {
-        val sign = if (up) 1 else -1
-        if (editReps) reps = stepReps(reps, sign) else kg = stepWeight(kg, sign * if (bezel) 0.5 else 2.5)
+    // The buttons and the bezel change the value by the same amount.
+    fun step(sign: Int) {
+        if (editReps) reps = stepReps(reps, sign) else kg = stepWeight(kg, sign * WEIGHT_STEP_KG)
     }
 
     ScreenScaffold {
@@ -406,11 +496,9 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
             Modifier
                 .fillMaxSize()
                 .onRotaryScrollEvent {
-                    turned += it.verticalScrollPixels
-                    while (kotlin.math.abs(turned) >= BEZEL_STEP_PX) {
-                        step(up = turned > 0, bezel = true)
-                        turned -= if (turned > 0) BEZEL_STEP_PX else -BEZEL_STEP_PX
-                    }
+                    turned -= it.verticalScrollPixels / pxPerTick   // minus: as felt on a Galaxy Watch
+                    while (turned >= 0.99f) { step(+1); turned -= 1 }
+                    while (turned <= -0.99f) { step(-1); turned += 1 }
                     true
                 }
                 .focusRequester(focus)
@@ -423,20 +511,28 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
                 ex.plan.name, Modifier.padding(horizontal = 26.dp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
             )
-            Pill(
-                if (ex.done) "เซ็ต $number (แผน ${ex.plan.sets})" else "เซ็ต $number จาก ${ex.plan.sets}",
-                color = Color(0xFFD5C7FF), style = MaterialTheme.typography.labelSmall, padH = 10.dp, padV = 3.dp,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Pill(
+                    if (ex.done) "เซ็ต $number (แผน ${ex.plan.sets})" else "เซ็ต $number จาก ${ex.plan.sets}",
+                    color = Color(0xFFD5C7FF), style = MaterialTheme.typography.labelSmall, padH = 10.dp, padV = 5.dp,
+                )
+                onSwap?.let {
+                    Pill(
+                        "เปลี่ยนท่า", icon = R.drawable.ic_swap, fill = Color.Transparent, outline = Color(0xFF4A4458),
+                        style = MaterialTheme.typography.labelSmall, padH = 8.dp, padV = 5.dp, onClick = it,
+                    )
+                }
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StepButton("−") { step(up = false, bezel = false) }
+                StepButton("−") { step(-1) }
                 Value(formatWeight(kg), "kg", !editReps) { editReps = false }
                 Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF4A4458)))
                 Value(reps.toString(), "ครั้ง", editReps) { editReps = true }
-                StepButton("+") { step(up = true, bezel = false) }
+                StepButton("+") { step(+1) }
             }
             // Keeps its place while there is no reading, so nothing moves under the finger.
             Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
@@ -458,7 +554,7 @@ private fun SetScreen(workout: Workout, index: Int, bpm: Int?, onLog: (Double, I
     }
 }
 
-private const val BEZEL_STEP_PX = 48f
+private const val WEIGHT_STEP_KG = 0.5
 
 @Composable
 private fun StepButton(label: String, onClick: () -> Unit) = Box(

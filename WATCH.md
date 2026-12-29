@@ -15,12 +15,17 @@ check, so a change of shape has to be made in both.
 { "v": 1, "waterGoalMl": 2700,
   "days": [{ "dow": 0, "theme": "Push", "exercises": [
     { "exerciseId": "bench-press", "name": "Bench Press", "sets": 3, "reps": 8,
-      "restSec": 120, "lastWeight": 60, "lastReps": 8 }] }] }
+      "restSec": 120, "lastWeight": 60, "lastReps": 8 }] }],
+  "library": [{ "exerciseId": "bench-press", "name": "Bench Press", "group": "push", "muscle": "Chest",
+    "reps": 8, "restSec": 120, "lastWeight": 60, "lastReps": 8 }] }
 ```
 
 - `dow` 0 = Sunday. An empty `exercises` is a rest or cardio-only day. `days` is empty with no plan.
 - `exerciseId`, `lastWeight` (kg) and `lastReps` are null when unknown. `lastWeight` 0 = bodyweight.
-- Re-uploaded when the plan, a last weight or the water goal changes.
+- `library` is every exercise the app's picker shows, for swapping or adding one mid-workout.
+  `group` is push, pull, legs, core or custom. The watch cannot create exercises. It may be
+  missing in a plan published before it existed.
+- Re-uploaded when the plan, a last weight, the exercise list or the water goal changes.
 
 ## Both write: `waterEvents/{id}`
 

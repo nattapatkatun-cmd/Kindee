@@ -119,7 +119,7 @@ body{font-family:'Sarabun',sans-serif;background:var(--bg);color:var(--text);min
 /* ── Header ── */
 .header{padding:16px 18px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border);}
 .logo{display:flex;align-items:center;gap:11px;min-width:0;overflow:hidden;}
-.logo-icon{width:38px;height:38px;border-radius:12px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:19px;flex-shrink:0;}
+.logo-icon{width:38px;height:38px;border-radius:12px;flex-shrink:0;}
 .logo-text{font-size:19px;font-weight:800;letter-spacing:-0.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .logo-sub{font-size:11px;color:var(--text3);margin-top:1px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .date-badge{background:var(--surface2);border:1px solid var(--border-md);border-radius:20px;padding:5px 12px;font-size:11px;color:var(--text2);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -573,7 +573,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 /* ── First-run onboarding gate ── */
 .ob-wrap{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top,0px) + 30px) 18px calc(env(safe-area-inset-bottom,0px) + 34px);}
 .ob-hero{text-align:center;margin-bottom:22px;}
-.ob-logo{width:60px;height:60px;border-radius:18px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:30px;margin:0 auto 14px;}
+.ob-logo{display:block;width:60px;height:60px;border-radius:18px;margin:0 auto 14px;}
 .ob-title{font-size:22px;font-weight:800;letter-spacing:-.3px;margin-bottom:7px;text-wrap:balance;}
 .ob-sub{font-size:13px;color:var(--text2);line-height:1.7;text-wrap:balance;}
 .ob-prog{display:flex;align-items:center;gap:12px;margin-bottom:16px;}
@@ -703,7 +703,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 <!-- AUTH GATE: covers the app until Firebase resolves auth state. Hidden when
      signed in, or when Firebase itself is unreachable (offline/local mode). -->
 <div id="authGate" style="display:flex;position:fixed;inset:0;z-index:2000;background:var(--bg);flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;">
-  <div style="width:72px;height:72px;border-radius:20px;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:36px;">🥗</div>
+  <img src="icons/icon.svg" alt="" width="72" height="72" style="border-radius:20px;">
   <div>
     <div style="font-size:24px;font-weight:800;letter-spacing:-0.3px;">กินดี</div>
     <div style="font-size:13px;color:var(--text2);margin-top:4px;">ติดตามแคลอรี่ ฟิตเนส การนอน และน้ำหนัก</div>
@@ -734,7 +734,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 <div id="onboardGate" style="display:none;position:fixed;inset:0;z-index:1900;background:var(--bg);overflow-y:auto;">
   <div class="ob-wrap">
     <div class="ob-hero">
-      <div class="ob-logo">🥗</div>
+      <img class="ob-logo" src="icons/icon.svg" alt="">
       <div class="ob-title">ยินดีต้อนรับสู่ กินดี 👋</div>
       <div class="ob-sub">กรอกข้อมูลสั้น ๆ ครั้งเดียว เพื่อให้เราคำนวณเป้าแคลอรี่ &amp; วิเคราะห์ได้แม่นตั้งแต่มื้อแรก</div>
     </div>
@@ -792,7 +792,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
   <div class="sticky-top">
   <div class="header">
     <div class="logo">
-      <div class="logo-icon">🥗</div>
+      <img class="logo-icon" src="icons/icon.svg" alt="">
       <div style="min-width:0;overflow:hidden;">
         <div class="logo-text">KD</div>
         <div class="logo-sub">Let's Track</div>
@@ -8101,6 +8101,7 @@ function addCustomExerciseFromSearch() {
   var id = ensureCustomExercise(name);
   if (!id) return;
   if (inp) inp.value = '';
+  publishWatchPlan();   // the watch offers the same list
   renderExList();
   openExSheet(id);
 }
@@ -8108,6 +8109,7 @@ function deleteCustomExercise(id) {
   if (!confirm('ลบท่ากำหนดเองนี้ออกจากรายการ? (ประวัติที่บันทึกไว้ยังอยู่)')) return;
   var hidden = getDeletedCustomExIds();
   if (hidden.indexOf(id) < 0) setDeletedCustomExIds(hidden.concat([id]));
+  publishWatchPlan();
   renderExList();
 }
 // Self-heal: rebuild custom defs from strength log entries (survives cache clear)
@@ -15239,24 +15241,39 @@ function disconnectPolar() {
 var WATCH_SYNC_MIN_GAP_MS = 20 * 1000;
 var _watch = { busy: false, last: 0, seen: {} };
 
+// The best set of each exercise's last session (what the exercise sheet pre-fills), read in one
+// pass: the watch is sent every exercise, and getExLastSession() re-reads the log for each.
+function lastBestSets() {
+  var by = {};
+  getStrengthLog().forEach(function(e){
+    var b = by[e.exerciseId];
+    if (!b || e.date > b.date || (e.date === b.date && e.e1RM > b.e1RM)) by[e.exerciseId] = e;
+  });
+  return by;
+}
 function buildWatchPlan() {
-  var plan = getSavedPlanObj(), out = [];
+  var plan = getSavedPlanObj(), out = [], bests = lastBestSets(), hidden = getDeletedCustomExIds();
+  var weightOf = function(id){ var b = id && bests[id]; return b ? (+b.weight || 0) : null; };
+  var repsOf = function(id){ var b = id && bests[id]; return b ? (+b.reps || null) : null; };
   PLAN_DAY_NAMES.forEach(function(name, dow){
     var day = plan && plan.days.find(function(d){ return d.day === name; });
     if (!day) return;
     var exs = (day.exercises || []).filter(function(ex){ return ex && ex.name && ex.type !== 'cardio' && !ex.duration_min; });
     out.push({ dow: dow, theme: day.theme || '', exercises: exs.map(function(ex){
       var id = matchExerciseId(ex.name), def = id && getExById(id);
-      var last = id && getExLastSession(id);
-      // Same pre-fill as the exercise sheet: the best set of the last session.
-      var best = last && last.length ? last.reduce(function(b,s){ return s.e1RM > b.e1RM ? s : b; }, last[0]) : null;
       return { exerciseId: id || null, name: def ? def.name : ex.name,
         sets: parseInt(ex.sets, 10) || 3, reps: parseInt(ex.reps, 10) || 10,
         restSec: REST_SEC[def ? exerciseTier(def) : guessExerciseTier(ex.name)],
-        lastWeight: best ? (+best.weight || 0) : null, lastReps: best ? (+best.reps || null) : null };
+        lastWeight: weightOf(id), lastReps: repsOf(id) };
     }) });
   });
-  return { v: 1, waterGoalMl: getWaterGoalMl(), days: out };
+  // The same list as the exercise picker, for swapping or adding one on the watch.
+  var library = EXERCISE_DB.concat(getCustomExercises()).filter(function(ex){ return hidden.indexOf(ex.id) < 0; }).map(function(ex){
+    return { exerciseId: ex.id, name: ex.name, group: ex.group || 'custom', muscle: ex.muscle || '',
+      reps: repsOf(ex.id) || repRangeFor(ex).max, restSec: REST_SEC[exerciseTier(ex)],
+      lastWeight: weightOf(ex.id), lastReps: repsOf(ex.id) };
+  });
+  return { v: 1, waterGoalMl: getWaterGoalMl(), days: out, library: library };
 }
 // Uploads only when something the watch shows has changed. Runs from save paths, so it must
 // never throw into them.

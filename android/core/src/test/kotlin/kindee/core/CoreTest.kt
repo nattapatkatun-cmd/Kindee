@@ -49,8 +49,39 @@ class CoreTest {
         assertNull(plan.day(0)!!.exercises[1].lastWeight)
         assertEquals(emptyList(), plan.day(1)!!.exercises)
         assertNull(plan.day(5))
+        assertEquals(LibraryExercise("bench-press", "Bench Press", "push", "Chest", 8, 120, 60.0, 8), plan.library[0])
+        assertEquals(emptyList(), parsePlan("""{"v":1,"days":[]}""")!!.library, "a plan from before the library")
         assertNull(parsePlan("not json"))
         assertNull(parsePlan("""{"v":2,"days":[]}"""))
+    }
+
+    private fun lib(id: String, group: String, muscle: String, last: Int? = null) =
+        LibraryExercise(id, id, group, muscle, 8, 120, last?.let { 40.0 }, last)
+
+    @Test fun `offers the same muscle first and nothing already in the workout`() {
+        val plan = WatchPlan(library = listOf(
+            lib("ohp", "push", "Shoulders", 5), lib("bench", "push", "Chest"), lib("pec-deck", "push", "Chest"),
+            lib("db-bench", "push", "Chest", 8), lib("dips", "push", "Triceps"), lib("squat", "legs", "Quads"),
+        ))
+        val bench = PlanExercise("bench", "bench"); val dips = PlanExercise("dips", "dips")
+        assertEquals(listOf("db-bench", "pec-deck", "ohp"), plan.choices("push", listOf(bench, dips), bench).map { it.exerciseId })
+        assertEquals(listOf("ohp", "db-bench", "bench", "pec-deck", "dips"), plan.choices("push", emptyList()).map { it.exerciseId })
+    }
+
+    @Test fun `swapping keeps the sets already done`() {
+        val w = Workout.start(parsePlan(fixture("plan"))!!.day(0)!!, 0)
+        val new = lib("db-bench", "push", "Chest", 8)
+        val (clean, at) = w.swap(0, new)
+        assertEquals(0 to listOf("db-bench", null), at to clean.exercises.map { it.plan.exerciseId })
+        assertEquals(3 to (40.0 to 8), clean.exercises[0].plan.sets to clean.prefill(0))
+
+        val (half, next) = w.logSet(0, 60.0, 8, 0).swap(0, new)
+        assertEquals(1, next)
+        assertEquals(listOf("bench-press", "db-bench", null), half.exercises.map { it.plan.exerciseId })
+        assertEquals(listOf(1, 2, 2), half.exercises.map { it.plan.sets })
+        assertEquals(1, half.setCount)
+        assertEquals(1, w.logSet(0, 1.0, 1, 0).logSet(0, 1.0, 1, 0).logSet(0, 1.0, 1, 0).swap(0, new).first.exercises[1].plan.sets)
+        assertEquals("db-bench", w.add(new).exercises.last().plan.exerciseId)
     }
 
     @Test fun `a finished workout has the shape the web app imports`() {
@@ -76,6 +107,12 @@ class CoreTest {
         assertEquals(0, w1.adjustRest(-300, 1000).restLeftMs(1000))
         assertEquals(0, w1.adjustRest(15, 999_999_999).restLeftMs(999_999_999), "a finished rest is not restarted")
         assertEquals(w0, w1.undoSet(0))
+        assertNull(w0.lastIndex)
+        assertEquals(0, w1.logSet(1, 0.0, 8, 500).lastIndex)
+        assertEquals(1, w1.logSet(1, 0.0, 8, 2000).lastIndex)
+        assertEquals(0, w0.remindAt(1000), "nothing lifted, nothing to save")
+        assertEquals(1000 + 120_000 + 180_000, w1.remindAt(1000))
+        assertEquals(5000 + 180_000, w1.skipRest().remindAt(5000))
         val w3 = w1.logSet(0, 60.0, 8, 2000).logSet(0, 0.0, 8, 3000)
         assertEquals(listOf(false, true), listOf(w1, w3).map { it.exercises[0].done })
         assertEquals(805.0, w3.exercises[0].volumeKg)
