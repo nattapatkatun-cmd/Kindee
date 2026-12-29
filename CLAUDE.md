@@ -106,10 +106,19 @@ setting that `loadRemoteData()` loads remote-wins must also be guarded with
 load and leaves `gd_meals` alone — `collection.get()` offline instead resolves *empty*, so
 catching that rejection would let an empty remote overwrite local meals.
 
-**Per-date synced collections (steps, water, sleep log, goal history).** Remote wins unless this
+**Per-date synced collections (steps, sleep log, goal history).** Remote wins unless this
 device edited the date since its last upload. Anything that changes such a collection locally —
 including a recomputation like `rescoreSleepLog()` — must `markSyncDirty(kind, date)`, or the
 next load silently reverts it.
+
+**Water is one record per drink, not a daily total.** The watch and the phone both log it, and a
+total makes each overwrite the other. Read it with `getWaterForDate()`; `gd_water_log` holds only
+the totals from before and must not be written. Any local change must bump `_waterRev`.
+
+**The watch sends raw sets; this app does the maths.** Sessions arrive in `watchSessions` and are
+imported by `applyWatchSession()` with ids derived from the session id, so importing twice is
+harmless. Call `publishWatchPlan()` after anything that changes the plan or the strength log.
+Document shapes are in `WATCH.md`; change it together with the code.
 
 **AI output is never trusted for numbers the app can compute.** The sleep score is
 recomputed and overwrites whatever the model returned. Prompts must not ask the model to

@@ -1559,7 +1559,7 @@ test('a rejected write is kept for retry, and a newer settings save replaces an 
 
 test('no code path writes meals/weights/etc. to Firestore without going through the queue', () => {
   const src = require('fs').readFileSync(require('./helpers/extract').SOURCE, 'utf8');
-  const re = /window\.FB\.(save|del)(Meal|Favorite|Workout|Weight|BodyComp|StrengthEntry)\(/g;
+  const re = /window\.FB\.(save|del)(Meal|Favorite|Workout|Weight|BodyComp|StrengthEntry|WaterEvent|WatchSession)\(/g;
   const hits = src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => re.test(l) && !(re.lastIndex = 0));
   assert.deepStrictEqual(hits, [], 'use fbWrite(type, op, data) — direct calls are lost when offline');
   assert.ok(!/window\.FB_OK\)\s*window\.FB\.\w+\(\w+\);\s*else\s*queueFBWrite/.test(src));
@@ -1765,4 +1765,40 @@ test('a check-in change is better or worse only for metrics that have a directio
   assert.strictEqual(v({ key: 'hrv', better: 'up', diff: 4, avg: 42 }), 'ดีขึ้น/good');
   assert.strictEqual(v({ key: 'respRate', better: null, diff: -0.4, avg: 15 }), 'ปกติ/mid');
   assert.strictEqual(v({ key: 'strain', better: null, diff: -8, avg: 13 }), 'ซ้อมเบา/mid');
+});
+
+// ── Watch ─────────────────────────────────────────────────────────────────────
+const waterSandbox = (queue) => load(['safeJSON', 'applyPendingFBQueue', 'isValidWaterEvent', 'mergeWaterEvents'], {
+  prelude: `var STORE = { gd_pending_fb: ${JSON.stringify(JSON.stringify(queue))} };
+    var localStorage = { getItem: function(k){ return STORE[k] == null ? null : STORE[k]; } };`,
+});
+
+test('water: the cloud copy wins inside its window, queued edits are replayed, junk is dropped', () => {
+  const ev = (id, date, ml = 250) => ({ id, date, ml, at: 1, src: 'watch' });
+  const ctx = waterSandbox([
+    { type: 'water', op: 'save', data: ev('offline', '2026-12-29'), ts: 1 },
+    { type: 'water', op: 'del', data: 'undone', ts: 2 },
+  ]);
+  const out = ctx.mergeWaterEvents(
+    [ev('old', '2026-01-01'), ev('deletedElsewhere', '2026-12-29')],
+    [ev('watch', '2026-12-29', 500), ev('undone', '2026-12-29'), ev('neg', '2026-12-29', -5), ev('huge', '2026-12-29', 1e6),
+      { ...ev('text', '2026-12-29'), ml: '250' }, null],
+    '2026-09-01');
+  assert.deepStrictEqual(Array.from(out, (e) => e.id), ['old', 'watch', 'offline']);
+});
+
+test('watch session: dated by the 04:00 boundary, bad sets dropped, runaway duration not trusted', () => {
+  const ctx = load(['localDateStr', 'normalizeWatchSession']);
+  const at = (h, m) => new Date(2026, 11, 29, h, m).getTime();
+  const ses = (o) => ({ id: at(1, 0), startedAt: at(1, 0), endedAt: at(1, 50),
+    exercises: [{ exerciseId: 'x', name: 'X', sets: [{ weight: 60, reps: 8, rir: 2 }, { weight: 60, reps: 0 }, { weight: -5, reps: 5, rir: 40 }] }], ...o });
+  const n = ctx.normalizeWatchSession(ses());
+  assert.strictEqual(n.date, '2026-12-28', '01:00 still belongs to the previous day');
+  assert.strictEqual(n.min, 50);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(n.exercises[0].sets)),
+    [{ weight: 60, reps: 8, rir: 2 }, { weight: 0, reps: 5, rir: null }]);
+  assert.strictEqual(ctx.normalizeWatchSession(ses({ endedAt: at(23, 0) })).min, 0);
+  assert.strictEqual(ctx.normalizeWatchSession(ses({ exercises: [] })), null);
+  assert.strictEqual(ctx.normalizeWatchSession(ses({ id: 'abc' })), null);
+  assert.strictEqual(ctx.normalizeWatchSession(null), null);
 });

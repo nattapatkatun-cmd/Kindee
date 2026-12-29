@@ -1114,3 +1114,139 @@ test('a weight session saved without a time is completed by the Polar sync', asy
   await noErrors(page, 'Polar weight session');
   await page.close();
 });
+
+// A Firestore stand-in that keeps water and watch documents, so a second "device" can write.
+const watchFBSource = fakeFBSource + `
+  window.makeWatchFB = function(water, sessions) {
+    var base = makeFakeFB({}, {}), db = { water: new Map(water.map(function(e){ return [e.id, e]; })), sessions: new Map(sessions.map(function(e){ return [e.id, e]; })) };
+    window.__db = db;
+    var own = {
+      loadWaterEvents: function(){ var r = Array.from(db.water.values()); return new Promise(function(ok){ setTimeout(function(){ ok(r); }, 30); }); },
+      saveWaterEvent: function(e){ db.water.set(e.id, e); return Promise.resolve(); },
+      delWaterEvent: function(id){ db.water.delete(id); return Promise.resolve(); },
+      loadWatchSessions: function(){ return Promise.resolve(Array.from(db.sessions.values())); },
+      delWatchSession: function(id){ db.sessions.delete(id); return Promise.resolve(); }
+    };
+    return new Proxy({}, { get: function(_, k){ return own[k] || base[k]; } });
+  };`;
+
+test('water from the watch and the phone adds up, on top of the old daily total', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async (src) => {
+    eval(src);
+    const today = localDateStr(), out = {};
+    const w = (id, ml, at) => ({ id, date: today, ml, at, src: 'watch' });
+    window.FB = makeWatchFB([w('w1', 500, 1)], []); window.FB_OK = true;
+    out.base = getTodayWaterMl();
+    addWater(250);
+    await syncFromWatch();
+    out.both = getTodayWaterMl();
+    out.shown = document.getElementById('dash-water-val').textContent;
+    // Tapped while a read is in flight, and confirmed before that read returns.
+    const p = syncFromWatch();
+    addWater(1000);
+    await p;
+    out.inFlight = getTodayWaterMl();
+    undoLastWater();
+    __db.water.set('w2', w('w2', 300, Date.now() + 1000));
+    await syncFromWatch();
+    out.withW2 = getTodayWaterMl();
+    undoLastWater();
+    await syncFromWatch();
+    out.undoWatch = getTodayWaterMl();
+    out.cloud = [...__db.water.values()].reduce((a, e) => a + e.ml, 0);
+    out.oldTotal = JSON.parse(localStorage.getItem('gd_water_log'))[today];
+    // Offline: the read rejects and nothing is lost.
+    window.FB = { loadWaterEvents: () => Promise.reject(new Error('offline')), loadWatchSessions: () => Promise.reject(new Error('offline')), saveSetting: () => Promise.resolve() };
+    await syncFromWatch();
+    out.offline = getTodayWaterMl();
+    return out;
+  }, watchFBSource);
+  assert.deepStrictEqual({ ...r, shown: r.shown.split(' ')[0] }, { base: 2000, both: 2750, shown: '2750', inFlight: 3750, withW2: 3050,
+    undoWatch: 2750, cloud: 750, oldTotal: 2000, offline: 2750 });
+  await noErrors(page, 'water sync');
+  await page.close();
+});
+
+test('a weight session from the watch becomes log rows and one workout, once, and Polar completes it', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async (src) => {
+    eval(src);
+    localStorage.setItem('gd_polar_connected', '1');
+    const ex = EXERCISE_DB[0], today = localDateStr(), end = Date.now(), start = end - 50 * 60000;
+    const prev = new Date(end - 7 * 864e5);
+    saveStrengthLog([
+      { id: 1, date: localDateStr(prev), exerciseId: ex.id, exerciseName: ex.name, set: 1, weight: 50, reps: 8, rir: null, e1RM: calcE1RM(50, 8, null) },
+      { id: 2, date: localDateStr(new Date(start)), exerciseId: ex.id, exerciseName: ex.name, set: 1, weight: 40, reps: 8, rir: null, e1RM: calcE1RM(40, 8, null) },
+    ]);
+    const session = { id: start, startedAt: start, endedAt: end, exercises: [
+      { exerciseId: ex.id, name: ex.name, sets: [{ weight: 60, reps: 8, rir: 1 }, { weight: 60, reps: 6, rir: 0 }] },
+      { exerciseId: null, name: 'Zottman Wrist Roller', sets: [{ weight: 0, reps: 12, rir: null }] }] };
+    const before = FT.workouts.length;
+    window.FB = makeWatchFB([], [session, { id: 'broken' }]); window.FB_OK = true;
+    await syncFromWatch();
+    __db.sessions.set(session.id, session);   // another read that still sees it
+    await syncFromWatch();
+    _watch.seen = {};                          // and after a restart
+    await syncFromWatch();
+    await new Promise((res) => setTimeout(res, 50));
+    const log = getStrengthLog(), w = FT.workouts.find((x) => x.id === session.id);
+    const out = {
+      rows: log.filter((e) => e.id >= start).map((e) => [e.exerciseId === ex.id, e.set, e.weight, e.reps, e.isPR]),
+      phoneRowKept: log.some((e) => e.id === 2), added: FT.workouts.length - before,
+      pending: w.polar_pending, inbox: [...__db.sessions.keys()], queue: JSON.parse(localStorage.getItem('gd_pending_fb') || '[]').length,
+      saved: __fbWrites.filter((x) => x[0] === 'saveWorkout').length,
+    };
+    const p = (n) => String(n).padStart(2, '0'), t = new Date(start);
+    applyPolarExercises([{ id: 'P1', start: `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:${p(t.getMinutes())}:00`, min: 52, kcal: 400, avgHr: 120, sport: 'OTHER', detail: 'STRENGTH_TRAINING' }]);
+    const d = FT.workouts.find((x) => x.id === session.id);
+    out.polar = [d.duration_min, d.calories_burned === calcBurnKcal(3.5, 52), d.avg_hr, !!d.polar_pending, FT.workouts.length - before];
+    return out;
+  }, watchFBSource);
+  assert.deepStrictEqual(r, {
+    rows: [[true, 2, 60, 8, true], [true, 3, 60, 6, false], [false, 1, 0, 12, true]],
+    phoneRowKept: true, added: 1, pending: true, inbox: ['broken'], queue: 0, saved: 1,
+    polar: [52, true, 120, false, 1],
+  });
+  await noErrors(page, 'watch session');
+  await page.close();
+});
+
+test('the watch plan carries last weights and rest times, and uploads only on change', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async (src) => {
+    eval(src);
+    const ex = EXERCISE_DB.find((e) => exerciseTier(e) === 'compound');
+    window.FB = makeWatchFB([], []); window.FB_OK = true;
+    localStorage.setItem('gd_workout_plan', JSON.stringify({ savedAt: '2026-12-01T00:00:00Z', plan: { days: PLAN_DAY_NAMES.map((day, i) => ({
+      day, theme: i ? 'พัก' : 'Push', exercises: i ? [] : [{ name: ex.name, type: 'strength', sets: 4, reps: 8 }, { name: 'วิ่ง', type: 'cardio', duration_min: 30 }] })) } }));
+    saveStrengthLog([{ id: 1, date: '2026-12-20', exerciseId: ex.id, weight: 55, reps: 7, e1RM: 68 }]);
+    publishWatchPlan(); publishWatchPlan();
+    const up = __fbWrites.filter((x) => x[0] === 'saveSetting' && x[1] === 'watchPlan');
+    return { n: up.length, days: up[0][2].days.length, sunday: up[0][2].days[0], id: ex.id, name: ex.name, goal: up[0][2].waterGoalMl === getWaterGoalMl() };
+  }, watchFBSource);
+  assert.strictEqual(r.n, 1);
+  assert.strictEqual(r.days, 7);
+  assert.ok(r.goal);
+  assert.deepStrictEqual(r.sunday, { dow: 0, theme: 'Push', exercises: [
+    { exerciseId: r.id, name: r.name, sets: 4, reps: 8, restSec: 120, lastWeight: 55, lastReps: 7 }] });
+  await noErrors(page, 'watch plan');
+  await page.close();
+});
+
+test('saving an exercise twice from the sheet replaces the day\'s sets and keeps the PR baseline', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(() => {
+    window.FB_OK = false; window.FB = null;
+    const ex = EXERCISE_DB[0];
+    saveStrengthLog([{ id: 1, date: '2026-01-01', exerciseId: ex.id, weight: 50, reps: 8, e1RM: calcE1RM(50, 8, null) }]);
+    showPage('fitness');
+    const save = (sets) => { openExSheet(ex.id); ST.sets = sets; renderSetRows(); confirmExerciseFromSheet(); };
+    save([{ weight: 60, reps: 8, rir: 1, done: true }]);
+    save([{ weight: 60, reps: 8, rir: '', done: true }, { weight: 65, reps: 5, rir: 0, done: true }, { weight: 65, reps: '', done: false }]);
+    return getStrengthLog().filter((e) => e.id !== 1).map((e) => [e.date === localDateStr(), e.exerciseName === ex.name, e.muscle === ex.muscle, e.set, e.weight, e.reps, e.rir, e.e1RM, e.isPR]);
+  });
+  assert.deepStrictEqual(r, [[true, true, true, 1, 60, 8, null, 76, true], [true, true, true, 2, 65, 5, 0, 75.8, false]]);
+  await noErrors(page, 'exercise sheet');
+  await page.close();
+});

@@ -2333,6 +2333,14 @@ function buildFB(db, storage) {
     saveStrengthEntry: function(e){ return uref().collection('strengthLog').doc(String(e.id)).set(e); },
     delStrengthEntry: function(id){ return uref().collection('strengthLog').doc(String(id)).delete(); },
     loadStrengthLog: function(){ return uref().collection('strengthLog').get().then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){ return String(a.date||'').localeCompare(String(b.date||'')) || (a.id-b.id); }); }); },
+    // One doc per drink, written by this app and by the watch. source:'server' makes an offline
+    // read reject; the default would resolve empty and look like "everything was deleted".
+    saveWaterEvent: function(e){ return uref().collection('waterEvents').doc(String(e.id)).set(e); },
+    delWaterEvent: function(id){ return uref().collection('waterEvents').doc(String(id)).delete(); },
+    loadWaterEvents: function(sinceDate){ return uref().collection('waterEvents').where('date','>=',sinceDate).get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}); }); },
+    // Inbox: weight sessions finished on the watch, removed once turned into log rows here.
+    loadWatchSessions: function(){ return uref().collection('watchSessions').get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}); }); },
+    delWatchSession: function(id){ return uref().collection('watchSessions').doc(String(id)).delete(); },
     loadPhotoMetas: function(){ return uref().collection('photoMeta').get().then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){return a.id-b.id;}); }); },
     delPhotoMeta: function(id){ return uref().collection('photoMeta').doc(String(id)).delete(); },
     saveSleepLogEntry: function(rec){ return uref().collection('sleepLog').doc(String(rec.date)).set(rec); },
@@ -2547,6 +2555,8 @@ function _fbQueueOp(item) {
     case 'bodycomp': return save ? FB.saveBodyComp(d) : del ? FB.delBodyComp(d) : null;
     case 'favorite': return save ? FB.saveFavorite(d) : del ? FB.delFavorite(d) : null;
     case 'strength': return save ? FB.saveStrengthEntry(d) : del ? FB.delStrengthEntry(d) : null;
+    case 'water':    return save ? FB.saveWaterEvent(d) : del ? FB.delWaterEvent(d) : null;
+    case 'watchSession': return del ? FB.delWatchSession(d) : null;
     case 'setting':  return save ? FB.saveSetting(d.key, d.v) : null;
   }
   return null;
@@ -2995,7 +3005,7 @@ function loadRemoteData() {
       fbSaveSettingOrQueue('dietBreak', localDb);
     }
     if (goalDependentDataSignature() !== goalDataSigBefore) clearGoalDependentCaches();
-    // Steps / water: per-date maps — merge with local winning per date (local
+    // Steps (and the pre-event water totals): per-date maps — merge with local winning per date (local
     // may hold a just-typed value), then push the merge back so days logged
     // while offline reach Firestore too.
     mergeDateMapSetting('gd_steps', r[11], 'steps');
@@ -3142,6 +3152,8 @@ function loadRemoteData() {
     loadGoalInputs(); syncProfileWeightFromLatestCheckin(); render();
     updateFitnessUI();
     drainFBQueue();
+    // After the remote merge, so a session from the watch lands in the merged log.
+    syncFromWatch();
     // After the remote merge, so Polar fills gaps in the merged log rather than a stale one.
     try { initPolar(); } catch(e){ console.error('polar init failed:', e); }
     try { maybeShowOnboarding(); } catch(e){ console.error('onboarding check failed:', e); }
@@ -3153,7 +3165,7 @@ function loadRemoteData() {
 }
 
 // ── Per-date sync: remote wins unless THIS device edited the date since its last upload ──
-// Steps, water, the sleep log and the goal history are keyed by date. Merging them "local
+// Steps, the sleep log and the goal history are keyed by date. Merging them "local
 // wins per date" let a device holding an OLD value overwrite a newer one from another device
 // on its next load (and push it back up). Each local edit now marks its date dirty; a date
 // is taken from local only while dirty (or when Firestore doesn't have it at all), and the
@@ -8726,6 +8738,7 @@ function updateSet(i, field, val) {
   ST.sets[i][field] = field === 'weight' ? parseFloat(val) : parseInt(val);
   updateE1RMDisplay();
 }
+var REST_SEC = { compound: 120, isolation: 75 };
 function toggleSetDone(i) {
   if (!ST.sets[i]) return;
   syncSetsFromDOM();
@@ -8736,7 +8749,7 @@ function toggleSetDone(i) {
   // compound lifts get longer rest than isolation moves.
   if (!wasDone && ST.sets[i].done) {
     var tier = ST.curExercise ? exerciseTier(ST.curExercise) : 'isolation';
-    startRestTimer(tier === 'compound' ? 120 : 75);
+    startRestTimer(REST_SEC[tier]);
   }
 }
 
@@ -8863,6 +8876,33 @@ function updateE1RMDisplay() {
     el.innerHTML = '<span class="e1rm-badge">Best '+bestReps+' reps'+(isRepPR?' <span class="pr-badge">🏆 PR!</span>':'')+'</span>';
   } else { el.innerHTML = ''; }
 }
+// Log rows for the sets of one exercise done on `date`, with the PR flag. Shared by the
+// exercise sheet and sessions arriving from the watch, so both grade a PR the same way.
+function buildStrengthRows(ex, sets, date, baseId, firstSetNo) {
+  var bestE1RM = sets.reduce(function(b,s){ var e=calcE1RM(s.weight,s.reps,s.rir); return e>b?e:b; }, 0);
+  // PR compares against previous days only. Bodyweight session (no weight on
+  // any set → e1RM 0) PRs on best reps instead of e1RM.
+  var bwMode = bestE1RM <= 0;
+  var bestReps = sets.reduce(function(b,s){ return Math.max(b, s.reps); }, 0);
+  var isPR;
+  if (bwMode) {
+    isPR = bestReps > 0 && bestReps > getExRepPRBefore(ex.id, date);
+  } else {
+    var pr = getExPRBefore(ex.id, date);
+    isPR = !pr || bestE1RM > pr.e1RM;
+  }
+  // Index of the single set that achieved the PR metric (first occurrence on ties)
+  var bestSetIdx = -1;
+  sets.forEach(function(s, i){
+    if (bestSetIdx < 0 && (bwMode ? s.reps === bestReps : calcE1RM(s.weight,s.reps,s.rir) === bestE1RM)) bestSetIdx = i;
+  });
+  return { bestE1RM: bestE1RM, isPR: isPR, bestSetIdx: bestSetIdx, rows: sets.map(function(s, i) {
+    return {id:baseId+i, date:date, exerciseId:ex.id,
+      exerciseName:ex.name, muscle:ex.muscle,
+      set:(firstSetNo||1)+i, weight:s.weight, reps:s.reps, rir:s.rir,
+      e1RM:calcE1RM(s.weight,s.reps,s.rir), isPR:isPR&&i===bestSetIdx};
+  }) };
+}
 function confirmExerciseFromSheet() {
   // Always pull current DOM values into state (covers iOS not firing oninput
   // before tap, and unblurred inputs).
@@ -8878,38 +8918,16 @@ function confirmExerciseFromSheet() {
       return {weight:(w > 0 ? w : 0), reps:s.reps, rir:(isNaN(rr) || rr < 0 ? null : rr), done:s.done};
     });
   if (!validSets.length) { showExMsg('ใส่ reps อย่างน้อย 1 set (น้ำหนักเว้นว่างได้สำหรับ bodyweight)','error'); return; }
-  var bestE1RM = validSets.reduce(function(b,s){ var e=calcE1RM(s.weight,s.reps,s.rir); return e>b?e:b; }, 0);
   var today = localDateStr();
-  // PR compares against previous days only. Bodyweight session (no weight on
-  // any set → e1RM 0) PRs on best reps instead of e1RM.
-  var bwMode = bestE1RM <= 0;
-  var bestReps = validSets.reduce(function(b,s){ return Math.max(b, s.reps); }, 0);
-  var isPR;
-  if (bwMode) {
-    isPR = bestReps > 0 && bestReps > getExRepPRBefore(ST.curExercise.id, today);
-  } else {
-    var pr = getExPRBefore(ST.curExercise.id, today);
-    isPR = !pr || bestE1RM > pr.e1RM;
-  }
-  // Index of the single set that achieved the PR metric (first occurrence on ties)
-  var bestSetIdx = -1;
-  validSets.forEach(function(s, i){
-    if (bestSetIdx < 0 && (bwMode ? s.reps === bestReps : calcE1RM(s.weight,s.reps,s.rir) === bestE1RM)) bestSetIdx = i;
-  });
+  var built = buildStrengthRows(ST.curExercise, validSets, today, Date.now(), 1);
+  var bestE1RM = built.bestE1RM, isPR = built.isPR, bestSetIdx = built.bestSetIdx, newRows = built.rows;
   // Re-saving the same exercise today REPLACES today's rows — appending made
   // the first save the PR baseline for the second and double-counted volume.
   var log = getStrengthLog();
   var exId = ST.curExercise.id;
   var replacedRows = log.filter(function(e){ return e.exerciseId === exId && e.date === today; });
   log = log.filter(function(e){ return !(e.exerciseId === exId && e.date === today); });
-  validSets.forEach(function(s, i) {
-    log.push({id:Date.now()+i, date:today, exerciseId:exId,
-      exerciseName:ST.curExercise.name, muscle:ST.curExercise.muscle,
-      set:i+1, weight:s.weight, reps:s.reps, rir:s.rir,
-      e1RM:calcE1RM(s.weight,s.reps,s.rir), isPR:isPR&&i===bestSetIdx});
-  });
-  saveStrengthLog(log);
-  var newRows = log.slice(log.length - validSets.length);
+  saveStrengthLog(log.concat(newRows));
   // Same durable queue as meals/weights: sent now, dropped from the queue once confirmed.
   replacedRows.forEach(function(e){ fbWrite('strength', 'del', e.id); });
   newRows.forEach(function(entry){ fbWrite('strength', 'save', entry); });
@@ -8923,6 +8941,7 @@ function confirmExerciseFromSheet() {
   renderExList();
   showToast(successMsg, 'success');
   updateStrengthSelectOptions();
+  publishWatchPlan();   // the watch pre-fills the last weight lifted
 }
 function autoSyncStrengthLog(ex, sets, e1RM, isPR, date, bestSetIdx) {
   if (!S.webhook) return;
@@ -9201,7 +9220,7 @@ function workoutMetaHtml(w) {
 function fillPendingWorkout(id) {
   var w = FT.workouts.find(function(x){ return x.id === id; });
   if (!w || !w.polar_pending) return;
-  var min = Math.round(+prompt('เล่นกี่นาที?'));
+  var min = Math.round(+prompt('เล่นกี่นาที?', w.watch_min || ''));
   if (!(min > 0 && min <= 1440)) return;
   w.duration_min = min;
   w.calories_burned = calcBurnKcal(w.met, min);
@@ -9464,15 +9483,19 @@ function getTodaySteps() {
 }
 
 // ── Water Intake ─────────────────────────────────────────────────
-// Simple per-day ml total (mirrors the gd_steps pattern), plus a one-slot
-// undo for the last add — quick-tap logging has no natural "edit" affordance.
-function getWaterLog() { return JSON.parse(localStorage.getItem('gd_water_log') || '{}'); }
-function setWaterLog(log, date) {
-  localStorage.setItem('gd_water_log', JSON.stringify(log));
-  if (date) markSyncDirty('gd_water_log', date);
-  pushDateMapSetting('gd_water_log', 'waterLog');
+// One record per drink ({id, date, ml, at, src}), each its own Firestore doc: drinks logged on
+// the watch and the phone at the same moment both count. A single per-day total cannot do
+// that, because each device overwrites the other's sum.
+// gd_water_log holds the per-day totals from before this and is only ever read and added on
+// top. Nothing here writes it, so a device still running the old version keeps working.
+var WATER_SYNC_DAYS = 120;   // same window as the sleep log
+var _waterRev = 0;           // bumped on every local change; see syncWaterEvents
+function getWaterLog() { return safeJSON('gd_water_log', {}) || {}; }
+function getWaterEvents() { var v = safeJSON('gd_water_events', []); return Array.isArray(v) ? v : []; }
+function saveWaterEvents(list) { localStorage.setItem('gd_water_events', JSON.stringify(list)); }
+function getWaterForDate(date) {
+  return getWaterEvents().reduce(function(a, e){ return e.date === date ? a + e.ml : a; }, getWaterLog()[date] || 0);
 }
-function getWaterForDate(date) { return getWaterLog()[date] || 0; }
 function getTodayWaterMl() { return getWaterForDate(localDateStr()); }
 // ~35ml/kg bodyweight is the common daily-intake guideline, clamped so an
 // unset/odd profile weight can't produce a silly goal.
@@ -9481,24 +9504,48 @@ function getWaterGoalMl() {
   return Math.round(Math.max(1500, Math.min(4000, w * 35)) / 100) * 100;
 }
 function addWater(ml) {
-  var date = localDateStr();
-  var log = getWaterLog();
-  log[date] = (log[date] || 0) + ml;
-  setWaterLog(log, date);
-  localStorage.setItem('gd_water_last_add', JSON.stringify({date:date, ml:ml}));
+  var date = localDateStr(), now = Date.now();
+  var ev = { id: now + '-' + Math.random().toString(36).slice(2, 8), date: date, ml: ml, at: now, src: 'app' };
+  _waterRev++;
+  saveWaterEvents(getWaterEvents().concat([ev]));
+  fbWrite('water', 'save', ev);
   renderDashWater(date);
   showToast('+' + ml + 'ml', 'success');
 }
+// Removes today's most recent drink, wherever it was logged.
 function undoLastWater() {
-  var last = null; try { last = JSON.parse(localStorage.getItem('gd_water_last_add') || 'null'); } catch(e) {}
-  if (!last || last.date !== localDateStr()) { showToast('ไม่มีรายการล่าสุดให้ยกเลิก', 'error'); return; }
-  var log = getWaterLog();
-  log[last.date] = Math.max(0, (log[last.date] || 0) - last.ml);
-  setWaterLog(log, last.date);
-  localStorage.removeItem('gd_water_last_add');
-  renderDashWater(last.date);
-  showToast('ยกเลิกแล้ว', 'info');
+  var today = localDateStr(), list = getWaterEvents();
+  var last = list.filter(function(e){ return e.date === today; })
+    .reduce(function(b, e){ return !b || e.at > b.at ? e : b; }, null);
+  if (!last) { showToast('ไม่มีรายการล่าสุดให้ยกเลิก', 'error'); return; }
+  _waterRev++;
+  saveWaterEvents(list.filter(function(e){ return e.id !== last.id; }));
+  fbWrite('water', 'del', last.id);
+  renderDashWater(today);
+  showToast('ยกเลิก ' + last.ml + 'ml' + (last.src === 'watch' ? ' จากนาฬิกา' : '') + ' แล้ว', 'info');
 }
+function isValidWaterEvent(e) {
+  return !!e && typeof e.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) &&
+    typeof e.ml === 'number' && e.ml > 0 && e.ml <= 5000 && typeof e.at === 'number';
+}
+// Remote is the truth inside the window it was asked for (so an undo on another device sticks),
+// with writes still queued here replayed on top. Older local records are kept.
+function mergeWaterEvents(local, remote, sinceDate) {
+  return local.filter(function(e){ return e.date < sinceDate; })
+    .concat(applyPendingFBQueue('water', remote).filter(function(e){ return isValidWaterEvent(e) && e.date >= sinceDate; }));
+}
+function syncWaterEvents() {
+  var d = new Date(); d.setDate(d.getDate() - WATER_SYNC_DAYS);
+  var since = localDateStr(d), rev = _waterRev;
+  return window.FB.loadWaterEvents(since).then(function(remote){
+    // A drink added or undone while this was in flight may be confirmed (gone from the queue)
+    // yet missing from this older snapshot. Ask again instead of applying it.
+    if (_waterRev !== rev) return syncWaterEvents();
+    saveWaterEvents(mergeWaterEvents(getWaterEvents(), remote || [], since));
+    renderDashWater();
+  });
+}
+
 // `date` defaults to whatever the Dashboard is currently browsing. Quick-add
 // only makes sense for today, so the +ml buttons hide for a past date and a
 // read-only note takes their place; the evening/afternoon nudges are
@@ -10970,6 +11017,7 @@ function loadSavedPlan() {
         clearGoalDependentCaches();
         if (typeof renderTodayPlanCard === 'function') renderTodayPlanCard();
         if (typeof updateDash === 'function') updateDash();
+        publishWatchPlan();
       } else if (local && local.savedAt && (!remote.savedAt || local.savedAt > remote.savedAt)) {
         // This device generated/swapped a plan while offline — push it up.
         fbSaveSettingOrQueue('workoutPlan', local);
@@ -11164,6 +11212,7 @@ function generatePlan() {
     var savedPlan = {plan: plan, savedAt: new Date().toISOString(), restDays: lockedRestDays};
     localStorage.setItem('gd_workout_plan', JSON.stringify(savedPlan));
     fbSaveSettingOrQueue('workoutPlan', savedPlan);
+    publishWatchPlan();
     // New plan can change which day is a rest day — today's effective goal may shift.
     clearGoalDependentCaches();
     renderPlan(plan);
@@ -11216,6 +11265,7 @@ function swapPlanDays() {
   saved.savedAt = new Date().toISOString();
   localStorage.setItem('gd_workout_plan', JSON.stringify(saved));
   fbSaveSettingOrQueue('workoutPlan', saved);
+  publishWatchPlan();
   // The rest-day carb cut and today's effective goal depend on which day is which —
   // same cache-invalidation requirement as saveGoals()/handleSaveWeight() (see CLAUDE.md).
   clearGoalDependentCaches();
@@ -15179,6 +15229,159 @@ function disconnectPolar() {
   }).catch(function(e){ showToast('ยกเลิกไม่สำเร็จ: ' + e.message, 'error'); })
     .then(function(){ _polarBusy(false); });
 }
+
+// ==================== WATCH ====================
+// The Wear OS app talks to Firestore only; the document shapes are in WATCH.md.
+//   out: settings/watchPlan   what to show (plan, last weights, rest times, water goal)
+//   in:  waterEvents/{id}     drinks, shared with this app
+//   in:  watchSessions/{id}   finished weight sessions, turned into log rows here
+// Exercise matching, e1RM, PRs and burn stay here so there is one implementation of each.
+var WATCH_SYNC_MIN_GAP_MS = 20 * 1000;
+var _watch = { busy: false, last: 0, seen: {} };
+
+function buildWatchPlan() {
+  var plan = getSavedPlanObj(), out = [];
+  PLAN_DAY_NAMES.forEach(function(name, dow){
+    var day = plan && plan.days.find(function(d){ return d.day === name; });
+    if (!day) return;
+    var exs = (day.exercises || []).filter(function(ex){ return ex && ex.name && ex.type !== 'cardio' && !ex.duration_min; });
+    out.push({ dow: dow, theme: day.theme || '', exercises: exs.map(function(ex){
+      var id = matchExerciseId(ex.name), def = id && getExById(id);
+      var last = id && getExLastSession(id);
+      // Same pre-fill as the exercise sheet: the best set of the last session.
+      var best = last && last.length ? last.reduce(function(b,s){ return s.e1RM > b.e1RM ? s : b; }, last[0]) : null;
+      return { exerciseId: id || null, name: def ? def.name : ex.name,
+        sets: parseInt(ex.sets, 10) || 3, reps: parseInt(ex.reps, 10) || 10,
+        restSec: REST_SEC[def ? exerciseTier(def) : guessExerciseTier(ex.name)],
+        lastWeight: best ? (+best.weight || 0) : null, lastReps: best ? (+best.reps || null) : null };
+    }) });
+  });
+  return { v: 1, waterGoalMl: getWaterGoalMl(), days: out };
+}
+// Uploads only when something the watch shows has changed. Runs from save paths, so it must
+// never throw into them.
+function publishWatchPlan() {
+  try {
+    var p = buildWatchPlan(), sig = JSON.stringify(p);
+    if (localStorage.getItem('gd_watch_plan_sig') === sig) return;
+    fbSaveSettingOrQueue('watchPlan', p);
+    localStorage.setItem('gd_watch_plan_sig', sig);
+  } catch(e) { console.warn('publishWatchPlan failed:', e); }
+}
+
+// A session as stored by the watch → checked values, or null when nothing in it is usable.
+function normalizeWatchSession(raw) {
+  var start = raw && raw.startedAt;
+  if (!raw || !Number.isSafeInteger(raw.id) || raw.id <= 0 || !(start > 0) || !isFinite(new Date(start).getTime())) return null;
+  var end = raw.endedAt >= start ? raw.endedAt : start;
+  var min = Math.round((end - start) / 60000);
+  var exercises = (Array.isArray(raw.exercises) ? raw.exercises : []).map(function(x){
+    var sets = (x && Array.isArray(x.sets) ? x.sets : []).filter(function(s){
+      return s && Number.isInteger(s.reps) && s.reps > 0 && s.reps <= 200;
+    }).map(function(s){
+      return { weight: s.weight > 0 && s.weight <= 600 ? +s.weight : 0, reps: s.reps,
+        rir: Number.isInteger(s.rir) && s.rir >= 0 && s.rir <= 9 ? s.rir : null };
+    });
+    var id = x && typeof x.exerciseId === 'string' ? x.exerciseId : '';
+    return { exerciseId: id, name: String((x && x.name) || id).slice(0, 80), sets: sets };
+  }).filter(function(x){ return x.sets.length; });
+  if (!exercises.length) return null;
+  // The day comes from the start time through the app's own 04:00 boundary.
+  return { id: raw.id, date: localDateStr(new Date(start)), end: end, exercises: exercises,
+    min: min >= 1 && min <= 360 ? min : 0 };   // longer = left running; ask instead
+}
+
+// Adds one watch session to the strength log and the workout list. Every id is derived from
+// the session id, so two devices importing the same session write the same documents.
+function applyWatchSession(raw) {
+  var ses = normalizeWatchSession(raw);
+  if (!ses) return null;
+  var log = getStrengthLog(), rows = [], done = [], n = 0;
+  ses.exercises.forEach(function(x){
+    x.ex = getExById(x.exerciseId) || getExById(matchExerciseId(x.name) || ensureCustomExercise(x.name));
+  });
+  // All or nothing: the session is removed from Firestore once imported.
+  if (ses.exercises.some(function(x){ return !x.ex; })) return null;
+  ses.exercises.forEach(function(x){
+    var ex = x.ex;
+    // Sets already logged that day (on the phone, or an earlier session) stay; these follow them.
+    var others = log.filter(function(e){ return !(e.id >= ses.id && e.id < ses.id + 1000); });
+    var before = others.concat(rows).filter(function(e){ return e.exerciseId === ex.id && e.date === ses.date; }).length;
+    var built = buildStrengthRows(ex, x.sets, ses.date, ses.id + n, before + 1);
+    n += x.sets.length;
+    rows = rows.concat(built.rows);
+    done.push({ ex: ex, sets: x.sets, built: built });
+  });
+  var ids = {};
+  rows.forEach(function(e){ ids[e.id] = true; });
+  saveStrengthLog(log.filter(function(e){ return !ids[e.id]; }).concat(rows));
+  rows.forEach(function(e){ fbWrite('strength', 'save', e); });
+  if (S.webhook) done.forEach(function(d){
+    autoSyncStrengthLog(d.ex, d.sets, d.built.bestE1RM, d.built.isPR, ses.date, d.built.bestSetIdx);
+  });
+  if (!FT.workouts.some(function(w){ return w.id === ses.id; })) {
+    var preset = PRESETS.find(function(p){ return p.name === 'ยกเวท'; });
+    // With Polar connected its session supplies the time, as for one saved on the phone.
+    var pending = localStorage.getItem('gd_polar_connected') === '1' || !ses.min;
+    var w = {
+      id: ses.id, date: ses.date,
+      time: new Date(ses.end).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}),
+      name: 'ยกเวท: ' + done.map(function(d){ return d.ex.name; }).filter(function(v,i,a){ return a.indexOf(v) === i; }).join(', '),
+      icon: preset.icon, duration_min: pending ? 0 : ses.min,
+      calories_burned: pending ? 0 : calcBurnKcal(preset.met, ses.min),
+      cal_source: 'met', met: preset.met, session_steps: 0, avg_hr: 0, src: 'watch',
+      exercises: done.map(function(d){ return { exerciseId: d.ex.id, e1RM: d.built.bestE1RM }; })
+    };
+    if (ses.min) w.watch_min = ses.min;
+    if (pending) w.polar_pending = true;
+    FT.workouts.push(w);
+    FT.workouts.sort(function(a,b){ return a.id - b.id; });
+    localStorage.setItem('gd_workouts', JSON.stringify(FT.workouts));
+    clearEffectiveGoalSnapshot(w.date);
+    fbWrite('workout', 'save', w);
+    if (S.webhook && !pending) autoSyncWorkout(w);
+    // The Polar session may have arrived first.
+    applyPolarExercises(safeJSON('gd_polar_exercises', []));
+  }
+  return { exercises: done.length, sets: rows.length };
+}
+
+function importWatchSessions() {
+  return window.FB.loadWatchSessions().then(function(remote){
+    var sets = 0, bad = 0;
+    // The queue is replayed so a session imported here, whose removal is still waiting to be
+    // sent, is not imported again.
+    applyPendingFBQueue('watchSession', remote || []).forEach(function(raw){
+      var id = raw && raw.id;
+      if (_watch.seen[id]) return;
+      _watch.seen[id] = true;
+      var r = applyWatchSession(raw);
+      // Unreadable: leave it in Firestore rather than delete something the user lifted.
+      if (!r) { bad++; console.warn('watch session not readable, kept in Firestore:', id); return; }
+      sets += r.sets;
+      fbWrite('watchSession', 'del', id);
+    });
+    if (sets) {
+      render(); updateFitnessUI(); updateStrengthSelectOptions();
+      showToast('รับข้อมูลเวทจากนาฬิกา ' + sets + ' เซ็ต ✅', 'success');
+    }
+    if (bad) showToast('อ่าน session จากนาฬิกาไม่ได้ ' + bad + ' รายการ', 'error');
+  });
+}
+
+// After every cloud load, and when the app returns to the foreground: a phone keeps it in
+// memory for days, so drinks and sets logged on the watch would otherwise not show up.
+function syncFromWatch() {
+  if (!window.FB_OK || !window.FB || _watch.busy) return Promise.resolve();
+  _watch.busy = true; _watch.last = Date.now();
+  var offline = function(e){ console.warn('watch sync skipped:', e); };
+  return Promise.all([syncWaterEvents().catch(offline), importWatchSessions().catch(offline)])
+    .then(function(){ _watch.busy = false; _watch.ready = true; publishWatchPlan(); });
+}
+document.addEventListener('visibilitychange', function(){
+  // Not before the first cloud load has merged the logs these are added to.
+  if (document.visibilityState === 'visible' && _watch.ready && Date.now() - _watch.last > WATCH_SYNC_MIN_GAP_MS) syncFromWatch();
+});
 
 // ==================== DAILY CHECK-IN ====================
 // The latest night against the user's own previous 30 days (the night itself excluded, and at

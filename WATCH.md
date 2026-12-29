@@ -1,0 +1,58 @@
+# Watch ↔ Kindee data contract
+
+The Wear OS app (not built yet) reads and writes Firestore directly under `users/{uid}/`, with
+the same Google account. The current `firestore.rules` already allow this. The web side is the
+`WATCH` section of `index.html`.
+
+"Day" always means the app's day, which starts at **04:00 local**, not midnight.
+
+## Watch reads: `settings/watchPlan`
+
+`{ v: "<JSON string>" }`, like every other settings doc. Parsed:
+
+```json
+{ "v": 1, "waterGoalMl": 2700,
+  "days": [{ "dow": 0, "theme": "Push", "exercises": [
+    { "exerciseId": "bench-press", "name": "Bench Press", "sets": 3, "reps": 8,
+      "restSec": 120, "lastWeight": 60, "lastReps": 8 }] }] }
+```
+
+- `dow` 0 = Sunday. An empty `exercises` is a rest or cardio-only day. `days` is empty with no plan.
+- `exerciseId`, `lastWeight` (kg) and `lastReps` are null when unknown. `lastWeight` 0 = bodyweight.
+- Re-uploaded when the plan, a last weight or the water goal changes.
+
+## Both write: `waterEvents/{id}`
+
+One doc per drink. Never store a daily total: two devices would overwrite each other's.
+
+```json
+{ "id": "1798521600000-a1b2c3", "date": "2026-12-29", "ml": 250, "at": 1798521600000, "src": "watch" }
+```
+
+- `id` is a **string** equal to the doc id. `ml` is a number, 1–5000. `at` is epoch ms.
+- Undo = delete the doc.
+- Today's total = the sum of today's docs + `settings/waterLog` (`v` parsed)`[date]`, which holds
+  totals from before this format.
+
+## Watch writes: `watchSessions/{id}`
+
+Written once, when the user finishes. The web app turns it into `strengthLog` rows and one
+workout, then deletes it. The watch must not write those collections itself: exercise matching,
+e1RM, PRs and burn live in the web app only.
+
+```json
+{ "id": 1798521600000, "startedAt": 1798521600000, "endedAt": 1798524600000,
+  "exercises": [{ "exerciseId": "bench-press", "name": "Bench Press",
+    "sets": [{ "weight": 60, "reps": 8, "rir": 2 }] }] }
+```
+
+- `id` is an **integer** (epoch ms at the start) and the doc id is the same number as text.
+- Only completed sets. `weight` in kg, 0 = bodyweight. `reps` integer ≥ 1. `rir` 0–9 or null.
+- Always send `name`; it is the fallback when `exerciseId` is null or unknown.
+- With Polar connected the workout waits for the Polar session to supply its duration.
+- A session the app cannot read stays in the collection and a message is shown.
+
+## Later (phone APK, Health Connect)
+
+Resting HR (computed from heart rate), SpO2, VO2 max, and skin temperature (Samsung Health Data
+SDK, not in Health Connect). Trends and AI context only, except Resting HR. Shapes not decided.
