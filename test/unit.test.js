@@ -1702,7 +1702,7 @@ test('Polar durations that do not fit a typed sleep duration are left out', () =
 });
 
 test('daily check-in compares the latest night with the 30 days before it', () => {
-  const { computeDailyCheckin } = load(['computeDailyCheckin', 'localDateStr'], { consts: ['CHECKIN_WINDOW_DAYS', 'CHECKIN_MIN_NIGHTS'] });
+  const { computeDailyCheckin } = load(['computeDailyCheckin', 'localDateStr', 'rhrKind'], { consts: ['CHECKIN_WINDOW_DAYS', 'CHECKIN_MIN_NIGHTS'] });
   const log = [{ date: '2026-10-01', hours: 1, hrv: 10 }]; // outside the window
   for (let d = 10; d <= 15; d++) log.push({ date: '2026-12-' + d, hours: 7, timeInBed: 8, hrv: 50, sleepScore: 70 });
   log.push({ date: '2026-12-16', hours: 8, timeInBed: 8, hrv: 56, sleepScore: 90 });
@@ -1889,4 +1889,27 @@ test('a weight stall needs two weeks of weigh-ins that do not move', () => {
   assert.strictEqual(isWeightStalled(log(14, (i) => 72 - i * 0.07), '2026-12-29'), false, 'half a kilo a week');
   assert.strictEqual(isWeightStalled(log(7, () => 72, 2), '2026-12-29'), false, 'too few');
   assert.strictEqual(isWeightStalled(log(9, () => 72), '2026-12-29'), false, 'nine days only');
+});
+
+test('an automatic resting HR is not scored until it has its own baseline', () => {
+  const fns = ['calculateSleepScoreFromData', 'scorePhysio', 'scoreDuration', 'scoreEfficiency', 'scoreStages', 'rhrKind'];
+  const night = { date: '2026-12-29', hours: 4.2 };
+  const physio = (base, sd) => load(fns, { prelude: `function computeAutoRHRBaseline(){ return ${JSON.stringify(base)}; }` }).calculateSleepScoreFromData({ ...night, ...sd }).pillars.physio;
+  assert.strictEqual(physio(null, { rhr: 80, rhrAuto: 80 }), null, 'awake value against bands meant for the night');
+  assert.strictEqual(physio({ value: 80 }, { rhr: 80, rhrAuto: 80 }), 85);
+  assert.strictEqual(physio(null, { rhr: 80 }), 35, 'a typed one still uses the bands');
+});
+
+test('heart rate zones and the check-in average leave out awake readings of the other kind', () => {
+  const log = [{ date: '2026-12-27', hours: 7, rhr: 50 }, { date: '2026-12-28', hours: 7, rhr: 80, rhrAuto: 80 }];
+  const zone = (l) => load(['getLatestRHR', 'rhrKind'], { prelude: `var S = { sleepData: ${JSON.stringify(l[l.length - 1])} };
+    var localStorage = { getItem: function(){ return ${JSON.stringify(JSON.stringify(l))}; } };` }).getLatestRHR();
+  assert.strictEqual(zone(log), 50);
+  assert.strictEqual(zone(log.slice(1)), 60, 'the default, as before there was an automatic value');
+
+  const { computeDailyCheckin } = load(['computeDailyCheckin', 'localDateStr', 'rhrKind'], { consts: ['CHECKIN_WINDOW_DAYS', 'CHECKIN_MIN_NIGHTS'] });
+  const nights = (last) => Array.from({ length: 12 }, (_, i) => ({ date: `2026-12-${17 + i}`, hours: 7, rhr: 50 })).concat({ date: '2026-12-29', hours: 7, ...last });
+  const rhr = (last) => computeDailyCheckin(nights(last), '2026-12-29', () => null).metrics.find((m) => m.key === 'rhr');
+  assert.strictEqual(rhr({ rhr: 53 }).diff, 3);
+  assert.deepStrictEqual([rhr({ rhr: 80, rhrAuto: 80 }).value, rhr({ rhr: 80, rhrAuto: 80 }).diff], [80, null]);
 });
