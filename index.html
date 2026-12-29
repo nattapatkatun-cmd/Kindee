@@ -15569,19 +15569,18 @@ function dropHealthNight(row) {
   Object.keys(row.hcNight).forEach(function(k){ if (out[k] === row.hcNight[k]) out[k] = null; });
   return out;
 }
-// Polar delivers a normal night during the morning; filling it first would change the score twice.
-function isPolarNightDue(date, hours, now) {
-  return localStorage.getItem('gd_polar_connected') === '1' && hours >= 4 && date === localDateStr(now) && now.getHours() < 12;
-}
+// Not held back while Polar may still deliver: an empty form looks like lost data, and Polar's night
+// replaces all of this one when it comes.
 function applyHealthNights(days) {
   var count = 0;
   days.forEach(function(day){
-    if (!day.sleep || isPolarNightDue(day.date, day.sleep.hours, new Date())) return;
+    if (!day.sleep) return;
     var rec = mergeHealthNight(safeJSON('gd_sleep_log', []).find(function(s){ return s.date === day.date; }), day.sleep, day.date);
     if (!rec) return;
     if (rec.bedtime && rec.wakeTime) rec.consistency = computeConsistency(rec.bedtime, rec.wakeTime, rec.date);
     saveAutoSleepRow(rec);
     count++;
+    if (day.date === localDateStr()) showToast('ใช้การนอนจากนาฬิกา (Samsung Health)' + (localStorage.getItem('gd_polar_connected') === '1' ? ' ถ้า Polar ส่งมาจะใช้ของ Polar แทน' : ''), 'success');
   });
   return count;
 }
