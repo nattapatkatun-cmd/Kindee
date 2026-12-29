@@ -120,6 +120,10 @@ the totals from before and must not be written. Any local change must bump `_wat
 come from a wearable's night. They differ by several bpm, so baselines and trends must filter by
 `rhrKind()`, or switching source reads as a fever.
 
+**The phone's reminders decide on the phone, from numbers the web app published.** `buildNotifyPlan()` must call
+the same functions as the screen (goal, bedtime), never a second formula. After changing the phone app, raise
+`versionCode` and `versionName` in `android/phone/build.gradle.kts`, or `release.yml` publishes no update.
+
 **The watch sends raw sets; this app does the maths.** Sessions arrive in `watchSessions` and are
 imported by `applyWatchSession()` with ids derived from the session id, so importing twice is
 harmless. Call `publishWatchPlan()` after anything that changes the plan or the strength log.

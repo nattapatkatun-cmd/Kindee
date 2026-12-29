@@ -9,16 +9,20 @@ import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
+import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.Instant
+import java.time.ZoneId
 import kindee.core.HeartSample
 import kindee.core.SleepSession
 import kindee.core.Span
 import kindee.core.Stage
 import kindee.core.Weighing
+import kindee.core.appDay
 import kotlin.math.roundToInt
 import kotlin.reflect.KClass
 
@@ -26,6 +30,8 @@ val WEIGHT = HealthPermission.getReadPermission(WeightRecord::class)
 /** All three are needed: without sleep and exercise a resting heart rate cannot be told apart. */
 val HEART = setOf(HeartRateRecord::class, SleepSessionRecord::class, ExerciseSessionRecord::class)
     .map { HealthPermission.getReadPermission(it) }.toSet()
+/** Only for the reminder about steps, and only asked for with it. */
+val STEPS = HealthPermission.getReadPermission(StepsRecord::class)
 const val BACKGROUND = PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 
 /** What the sync needs from Health Connect; replaced in tests. */
@@ -66,6 +72,20 @@ class HealthReader(context: Context) : HealthSource {
 
     override suspend fun exercise(from: Instant, to: Instant) = read(ExerciseSessionRecord::class, from, to)
         .map { Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
+
+    /** Today's steps so far and an average day of the last week, both from Samsung Health. Never uploaded. */
+    suspend fun steps(now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): Pair<Int, Int>? {
+        if (STEPS !in granted()) return null
+        val today = appDay(now, zone)
+        suspend fun count(back: Long): Int? {
+            val from = today.minusDays(back).atTime(4, 0).atZone(zone).toInstant()
+            val to = if (back == 0L) Instant.ofEpochMilli(now) else today.minusDays(back - 1).atTime(4, 0).atZone(zone).toInstant()
+            return client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(from, to), setOf(DataOrigin(SAMSUNG_HEALTH))))[StepsRecord.COUNT_TOTAL]?.toInt()
+        }
+        val week = (1L..7L).mapNotNull { count(it) }
+        if (week.size < 4) return null
+        return (count(0) ?: return null) to week.average().roundToInt()
+    }
 
     private suspend fun <T : Record> read(type: KClass<T>, from: Instant, to: Instant, apps: Set<DataOrigin> = emptySet()): List<T> {
         val all = mutableListOf<T>()

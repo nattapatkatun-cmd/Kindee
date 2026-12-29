@@ -1251,6 +1251,32 @@ test('scale weight and resting HR from the phone app arrive once and respect wha
   await page.close();
 });
 
+test('the plan for the phone reminders waits for the cloud, matches the screen and uploads on change', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async (src) => {
+    eval(src);
+    window.FB = makeWatchFB([], []); window.FB_OK = true;
+    const today = localDateStr(), up = () => __fbWrites.filter((x) => x[0] === 'saveSetting' && x[1] === 'notifyPlan');
+    localStorage.setItem('gd_sleep_log', JSON.stringify([{ date: today, hours: 7, bedtime: '23:30', wakeTime: '07:00' }]));
+    localStorage.removeItem('gd_notify_plan_sig');
+    _watch.ready = false; publishNotifyPlan();
+    const out = { early: up().length };
+    await syncFromWatch(); publishNotifyPlan();
+    out.n = up().length; out.plan = up()[0][2];
+    const g = getEffectiveGoalToday();
+    out.goal = out.plan.cal === Math.round(g.cal) && out.plan.pro === Math.round(g.pro) && out.plan.date === today;
+    out.bed = out.plan.bedtime === computeGradualBedtimeTarget('07:00', today, computeSleepOpportunityHours(today), '23:30').hhmm;
+    S.meals = S.meals.concat([]); localStorage.setItem('gd_body_comp_logs', JSON.stringify([{ id: 1, date: '2026-01-02' }]));
+    publishNotifyPlan();
+    out.changed = [up().length, up().pop()[2].bodyCompDate];
+    return out;
+  }, watchFBSource);
+  assert.deepStrictEqual([r.early, r.n, r.goal, r.bed, r.changed], [0, 1, true, true, [2, '2026-01-02']]);
+  assert.deepStrictEqual(Object.keys(r.plan).sort(), Object.keys(require('./fixtures/watch/notify.json')).sort());
+  await noErrors(page, 'notify plan');
+  await page.close();
+});
+
 test('a short night Polar skipped comes from Samsung Health, and Polar still wins', async () => {
   const page = await openApp(browser, buildSeed());
   const r = await page.evaluate(async ([src, sample]) => {

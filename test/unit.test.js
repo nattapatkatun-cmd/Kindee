@@ -1868,3 +1868,25 @@ test("a Samsung night fills only what Polar and the user left empty, and gives w
   assert.strictEqual(mergePolarNight(dropHealthNight(taken), POLAR_NIGHT), null, 'settled');
   assert.strictEqual(mergeHealthNight(taken, sleep, date), null);
 });
+
+const json = (v) => JSON.parse(JSON.stringify(v));   // arrays from the sandbox have another prototype
+
+test('reminders learn meal times from meals logged on the day, and need enough days', () => {
+  const { mealHabits } = load(['mealHabits', 'localDateStr']);
+  const meal = (d, h, m, date) => ({ id: new Date(2026, 11, d, h, m).getTime(), date: date || `2026-12-${d}` });
+  const days = [20, 21, 22, 23, 24, 25];
+  const lunch = days.map((d, i) => meal(d, 12, i * 10));
+  const got = mealHabits([...lunch, ...days.slice(0, 3).map((d) => meal(d, 8, 0)), ...days.map((d) => meal(d, 19, 30)),
+    meal(26, 7, 0, '2026-12-25')], '2026-12-29');
+  assert.deepStrictEqual(json(got), [{ name: 'มื้อเที่ยง', from: '11:00', at: '12:30' }, { name: 'มื้อเย็น', from: '17:00', at: '19:30' }]);
+  assert.deepStrictEqual(json(mealHabits(lunch.slice(0, 4), '2026-12-29')), []);
+});
+
+test('a weight stall needs two weeks of weigh-ins that do not move', () => {
+  const { isWeightStalled } = load(['isWeightStalled', 'weeklyWeightSlope', '_linReg', 'localDateStr']);
+  const log = (n, f, step = 1) => Array.from({ length: n }, (_, i) => ({ date: `2026-12-${15 + i * step}`, weight: f(i) }));
+  assert.strictEqual(isWeightStalled(log(14, (i) => 72 + (i % 2) * 0.2), '2026-12-29'), true);
+  assert.strictEqual(isWeightStalled(log(14, (i) => 72 - i * 0.07), '2026-12-29'), false, 'half a kilo a week');
+  assert.strictEqual(isWeightStalled(log(7, () => 72, 2), '2026-12-29'), false, 'too few');
+  assert.strictEqual(isWeightStalled(log(9, () => 72), '2026-12-29'), false, 'nine days only');
+});
