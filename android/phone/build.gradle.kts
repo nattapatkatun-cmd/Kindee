@@ -24,6 +24,9 @@ android {
     // The launcher icon.
     sourceSets["main"].res.directories.add("../shared/res")
     buildFeatures { compose = true }
+    // The main profile only. By default adb also installs into Secure Folder and other profiles, where
+    // the copy finds no Google account and a Chrome that was never set up.
+    installation { installOptions("--user", "0") }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
