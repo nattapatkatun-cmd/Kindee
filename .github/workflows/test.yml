@@ -54,3 +54,20 @@ jobs:
           # timezone-sensitive, so pin CI to the timezone the app is actually used in.
           TZ: Asia/Bangkok
         run: npm test
+
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Test and build the Wear OS app
+        working-directory: android
+        run: ./gradlew :core:test :wear:testDebugUnitTest :wear:assembleDebug

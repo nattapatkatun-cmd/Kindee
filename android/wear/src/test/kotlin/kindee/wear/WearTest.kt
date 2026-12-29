@@ -1,0 +1,232 @@
+package kindee.wear
+
+import android.app.AlarmManager
+import android.app.Application
+import android.app.NotificationManager
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.os.VibratorManager
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.test.core.app.ApplicationProvider
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.MaterialTheme
+import java.io.File
+import kindee.core.PlanDay
+import kindee.core.PlanExercise
+import kindee.core.WatchPlan
+import kindee.core.WaterEvent
+import kindee.core.Workout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.SensorEventBuilder
+
+// 480 × 480 px round, the panel of a Galaxy Watch Ultra.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w228dp-h228dp-round-watch-340dpi")
+class WearTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    private val push = PlanDay(
+        0, "Push — อก ไหล่ หลังแขน",
+        listOf(
+            PlanExercise("bench-press", "Bench Press", 3, 8, 120, 62.5, 8),
+            PlanExercise("incline", "Incline Dumbbell Bench Press", 3, 10, 120, 22.0, 10),
+            PlanExercise("pushdown", "Triceps Pushdown", 3, 12, 75, 20.0, 12),
+            PlanExercise(null, "Zottman Wrist Roller", 2, 12, 75),
+        ),
+    )
+    private val cloud = CloudState(
+        signedIn = true, planLoaded = true, plan = WatchPlan(1, 2700, listOf(push, PlanDay(1, "พัก"))),
+        drinks = listOf(WaterEvent("1", "2026-12-27", 1250, 1, "watch")),
+    )
+
+    private fun show(name: String, content: @Composable () -> Unit) {
+        compose.setContent { MaterialTheme(colorScheme = KindeeColors) { AppScaffold { content() } } }
+        shot(name)
+    }
+
+    /** Saved with the corners cut off, as the wearer sees it. */
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        val view = compose.activity.window.decorView
+        val src = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(src))
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        Canvas(out).drawCircle(src.width / 2f, src.height / 2f, src.width / 2f, paint)
+        File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun signIn() = show("1-signin") { SignInScreen(true) {} }
+
+    @Test fun waterButtonsAddWhatTheySay() {
+        val drunk = mutableListOf<Int>()
+        show("2-water") { WaterScreen(cloud, { drunk += it }, {}) }
+        compose.onNodeWithText("+250 ml").performClick()
+        compose.onNodeWithText("+500 ml").performClick()
+        assertEquals(listOf(250, 500), drunk)
+        compose.onNodeWithText("เป้าหมาย 46%").assertExists()
+    }
+
+    @Test fun programStartsFromTheButtonOrFromAnExercise() {
+        val started = mutableListOf<Int>()
+        show("3-program") { HomeScreen(1, {}) { Program(null, onStart = { day, i -> assertEquals(push, day); started += i }) } }
+        compose.onNodeWithText("เริ่มยกเวท").performClick()
+        compose.onNodeWithText("Incline Dumbbell Bench Press").performClick()
+        assertEquals(listOf(0, 1), started)
+    }
+
+    @Test fun programDuringAWorkout() {
+        var w = Workout.start(push, 0)
+        repeat(3) { w = w.logSet(0, 62.5, 8, 0) }
+        val opened = mutableListOf<Int>()
+        var finished = 0
+        show("7-in-progress") { HomeScreen(1, {}) { Program(w.logSet(1, 22.0, 10, 0), onExercise = { opened += it }, onFinish = { finished++ }) } }
+        compose.onNodeWithText("1 จาก 4 ท่า").assertExists()
+        compose.onNodeWithText("เริ่มยกเวท").assertDoesNotExist()
+        repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }
+        compose.onNodeWithText("จบและบันทึก 4 เซ็ต").performClick()
+        assertEquals(1, finished)
+        shot("8-finish")
+        repeat(3) { compose.onRoot().performTouchInput { swipeDown() } }
+        compose.onNodeWithText("Incline Dumbbell Bench Press").performClick()
+        assertEquals(listOf(1), opened)
+    }
+
+    @Composable
+    private fun Program(w: Workout?, onStart: (PlanDay, Int) -> Unit = { _, _ -> }, onExercise: (Int) -> Unit = {}, onFinish: () -> Unit = {}) =
+        ProgramScreen(cloud, w, 0, onStart, onExercise, onFinish, {}, {}, {})
+
+    @Test fun setThenRestThenNextSet() {
+        var w by mutableStateOf(Workout.start(push, 0))
+        compose.mainClock.autoAdvance = true
+        show("4-set") {
+            ExerciseScreen(
+                w, 0, 124,
+                onLog = { kg, reps -> w = w.logSet(0, kg, reps, System.currentTimeMillis()) },
+                onUndo = { w = w.undoSet(0) },
+                onAdjustRest = { w = w.adjustRest(it, System.currentTimeMillis()) },
+                onSkipRest = { w = w.skipRest() },
+            )
+        }
+        compose.onNodeWithText("+").performClick()          // 62.5 → 65
+        compose.onNodeWithText("8").performClick()          // now editing reps
+        compose.onNodeWithText("−").performClick()          // 8 → 7
+        compose.mainClock.autoAdvance = false               // the countdown never goes idle
+        compose.onNodeWithText("จบเซ็ต (เซ็ต 1)").performClick()
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(65.0 to 7, w.exercises[0].sets.single().let { it.weight to it.reps })
+        shot("5-rest")
+        compose.onNodeWithText("ข้ามพัก").performClick()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("เซ็ต 2 จาก 3").assertExists()
+        compose.onNodeWithText("65").assertExists()
+        compose.onNodeWithText("รวม 455 kg").assertExists()
+        shot("6-next-set")
+    }
+
+    @Test fun restWithTheLongestText() {
+        val now = System.currentTimeMillis()
+        compose.mainClock.autoAdvance = false
+        show("9-rest-long") { ExerciseScreen(Workout.start(push, now).logSet(0, 102.5, 12, now), 0, null, { _, _ -> }, {}, {}, {}) }
+        compose.mainClock.advanceTimeBy(2_000)   // the clock from the previous screen fades out
+        shot("9-rest-long")
+        compose.onNodeWithText("ถัดไป: เซ็ต 2 (102.5 kg × 12)").assertExists()
+    }
+
+    @Test fun launcherIcon() {
+        val icon = app.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        assertNotNull(icon.monochrome)
+        icon.setBounds(0, 0, 432, 432)
+        val out = Bitmap.createBitmap(432, 432, Bitmap.Config.ARGB_8888)
+        icon.draw(Canvas(out))
+        File("build/screens").apply { mkdirs() }.resolve("icon.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun pulseIsReadOnlyWithPermissionAndSkinContact() {
+        val sensors = shadowOf(app.getSystemService(SensorManager::class.java))
+        val sensor = ShadowSensor.newInstance(Sensor.TYPE_HEART_RATE)
+        sensors.addSensor(sensor)
+        var allowed by mutableStateOf(false)
+        var bpm: Int? = null
+        compose.setContent { if (allowed) bpm = rememberHeartRate().value else rememberHeartRate() }
+        compose.waitForIdle()
+        assertEquals("refused: the sensor is left alone", 0, sensors.listeners.size)
+
+        shadowOf(app).grantPermissions(HEART_RATE_PERMISSION)
+        allowed = true
+        compose.waitForIdle()
+        fun reading(value: Float, accuracy: Int): Int? {
+            val e = SensorEventBuilder.newBuilder().setSensor(sensor).setValues(floatArrayOf(value)).build()
+            e.accuracy = accuracy
+            sensors.sendSensorEventToListeners(e)
+            compose.waitForIdle()
+            return bpm
+        }
+        assertEquals(124, reading(123.6f, SensorManager.SENSOR_STATUS_ACCURACY_HIGH))
+        assertNull(reading(80f, SensorManager.SENSOR_STATUS_NO_CONTACT))
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        assertEquals("not on screen: the sensor is off", 0, sensors.listeners.size)
+    }
+
+    @Test fun aWorkoutSurvivesTheAppBeingClosedAndItsRestAlarmIsSet() {
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val model = MainViewModel(app)
+        model.start(push)
+        assertNull(alarms.peekNextScheduledAlarm())
+        model.logSet(0, 60.0, 8)
+        val alarm = alarms.peekNextScheduledAlarm()
+        assertNotNull("an alarm-clock alarm is the kind that is not delayed", alarm!!.alarmClockInfo)
+        assertEquals(model.workout.value!!.restEndsAt, alarm.alarmClockInfo!!.triggerTime)
+        assertEquals(model.workout.value, MainViewModel(app).workout.value)
+
+        model.adjustRest(15)
+        assertEquals(model.workout.value!!.restEndsAt, alarms.peekNextScheduledAlarm()!!.alarmClockInfo!!.triggerTime)
+        model.skipRest()
+        assertNull("skipping the rest cancels the alarm", alarms.peekNextScheduledAlarm())
+
+        // Not signed in: nothing can be stored, so the workout must stay.
+        var saved: Boolean? = null
+        model.finish { saved = it }
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(false, saved)
+        assertEquals(1, model.workout.value!!.setCount)
+        model.discard()
+        assertNull(MainViewModel(app).workout.value)
+    }
+
+    @Test fun theEndOfARestVibratesAndNotifies() {
+        RestReceiver().onReceive(app, Intent())
+        assertTrue(shadowOf(app.getSystemService(VibratorManager::class.java).defaultVibrator).isVibrating)
+        val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
+        assertEquals("หมดเวลาพัก", shown.single().extras.getString("android.title"))
+    }
+}

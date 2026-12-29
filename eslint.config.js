@@ -104,6 +104,6 @@ module.exports = [
     rules: { 'no-undef': 'error' },
   },
   {
-    ignores: ['node_modules/**', 'icons/**'],
+    ignores: ['node_modules/**', 'icons/**', 'android/**/build/**'],
   },
 ];
