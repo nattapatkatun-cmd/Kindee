@@ -4311,7 +4311,7 @@ function generateMorningRecovery() {
     'ข้อมูลการนอน (อุปกรณ์: Polar Loop / Huawei Watch 5 Pro / Galaxy Ring):\n' +
     '- ระยะเวลาหลับจริง: '+(sd.displayStr||sdh+'h')+(sdh<6?' (น้อยมาก)':sdh<7?' (ต่ำกว่าเหมาะสม)':sdh<=9?' (เหมาะสม)':' (มากกว่า 9h)')+'\n' +
     effLine + stageLine +
-    (sd.rhr?'- RHR: '+sd.rhr+' bpm\n':'') +
+    (sd.rhr?'- RHR: '+sd.rhr+' bpm'+rhrNote(sd)+'\n':'') +
     hrvLine +
     consLine +
     (sd.respRate?'- Respiratory Rate: '+sd.respRate+' br/min'+(sd.respRate>18?' (สูงกว่าปกติ)':' (ปกติ)')+'\n':'') +
@@ -4610,7 +4610,7 @@ function generateDailySummary() {
       else if (sd.hours < 7)  line += ' ⚠️ below optimal';
       else if (sd.hours <= 9) line += ' ✅ optimal';
       if (sd.scoreLabel) line += '\n• Sleep Quality: ' + sd.scoreLabel;
-      if (sd.rhr) line += '\n• RHR: ' + sd.rhr + ' bpm';
+      if (sd.rhr) line += '\n• RHR: ' + sd.rhr + ' bpm' + rhrNote(sd);
       if (sd.hrv) {
         line += '\n• HRV: ' + sd.hrv + ' ms';
         if (sd.hrvBaseline) {
@@ -9170,15 +9170,16 @@ function calcBurnKcal(met, minutes) {
 }
 
 // ── HR Zone (Karvonen / %HRR) helpers ──────────────────────────
-// RHR from latest sleep log entry (Polar/Galaxy Ring), fallback 60.
+// RHR from the latest sleep log entry that has a night's value, fallback 60. An automatic one is
+// taken awake and runs higher, which would shift every zone.
 function getLatestRHR() {
   try {
     var log = JSON.parse(localStorage.getItem('gd_sleep_log') || '[]');
-    var withRhr = log.filter(function(s){ return s && parseFloat(s.rhr) > 0; })
+    var withRhr = log.filter(function(s){ return s && parseFloat(s.rhr) > 0 && rhrKind(s) !== 'auto'; })
                      .sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); });
     if (withRhr.length) return parseFloat(withRhr[0].rhr);
   } catch(e) {}
-  if (S.sleepData && parseFloat(S.sleepData.rhr) > 0) return parseFloat(S.sleepData.rhr);
+  if (S.sleepData && parseFloat(S.sleepData.rhr) > 0 && rhrKind(S.sleepData) !== 'auto') return parseFloat(S.sleepData.rhr);
   return 60;
 }
 function getMaxHR() {
@@ -13808,7 +13809,10 @@ function calculateSleepScoreFromData(sd) {
   // the pure-function unit sandbox (no DOM/log) still scores against the absolute bands.
   var rhrBaseForPhysio = (typeof computeAutoRHRBaseline === 'function' && sd && sd.date)
     ? computeAutoRHRBaseline(sd.date, rhrKind(sd)) : null;
-  var physio = scorePhysio(sd && sd.hrv, sd && sd.hrvBaseline, sd && sd.rhr, rhrBaseForPhysio && rhrBaseForPhysio.value);
+  // The absolute bands are for a night's reading. An automatic one is taken awake and runs higher,
+  // so it is not scored until it has a baseline of its own kind.
+  var rhrScored = (!rhrBaseForPhysio && typeof rhrKind === 'function' && rhrKind(sd) === 'auto') ? null : sd && sd.rhr;
+  var physio = scorePhysio(sd && sd.hrv, sd && sd.hrvBaseline, rhrScored, rhrBaseForPhysio && rhrBaseForPhysio.value);
   var consistency = (sd && sd.consistency != null) ? sd.consistency : null;
   var parts = [
     { v: duration,    w: 0.25 },
@@ -14651,6 +14655,8 @@ function computeAutoHRVBaseline(forDate) {
 // Measured awake (Health Connect) and typed from a wearable's sleep screen differ by several
 // bpm, so a value is only ever compared with values of its own kind.
 function rhrKind(s) { return s && s.rhr != null && s.rhrAuto === s.rhr ? 'auto' : 'typed'; }
+// For AI prompts, which would read an awake value as a poor night.
+function rhrNote(s) { return rhrKind(s) === 'auto' ? ' (ประเมินตอนตื่น สูงกว่าค่าตอนหลับเป็นปกติ ห้ามเทียบกับเกณฑ์ตอนหลับ)' : ''; }
 function computeAutoRHRBaseline(forDate, kind) {
   if (!forDate) return null;
   var log = []; try { log = JSON.parse(localStorage.getItem('gd_sleep_log') || '[]'); } catch(e) { return null; }
@@ -14849,7 +14855,7 @@ function buildBehaviorSleepTip() {
 // past-date recovery cards and the behaviour correlations were all reading scores produced by
 // the OLD engine while the card recomputed with the new one — two regimes on one screen.
 // Recompute every stored night once per engine version.
-var SLEEP_SCORE_ENGINE_VER = 'v2-physio-baseline-labels';
+var SLEEP_SCORE_ENGINE_VER = 'v3-auto-rhr-needs-baseline';
 // Recompute the score fields of every stored night with the current engine. A night whose
 // stored score differs is marked dirty: the merge in loadRemoteData() is remote-wins and keeps a
 // local night only while dirty, so a locally recomputed score would otherwise be replaced by the
@@ -15563,19 +15569,18 @@ function dropHealthNight(row) {
   Object.keys(row.hcNight).forEach(function(k){ if (out[k] === row.hcNight[k]) out[k] = null; });
   return out;
 }
-// Polar delivers a normal night during the morning; filling it first would change the score twice.
-function isPolarNightDue(date, hours, now) {
-  return localStorage.getItem('gd_polar_connected') === '1' && hours >= 4 && date === localDateStr(now) && now.getHours() < 12;
-}
+// Not held back while Polar may still deliver: an empty form looks like lost data, and Polar's night
+// replaces all of this one when it comes.
 function applyHealthNights(days) {
   var count = 0;
   days.forEach(function(day){
-    if (!day.sleep || isPolarNightDue(day.date, day.sleep.hours, new Date())) return;
+    if (!day.sleep) return;
     var rec = mergeHealthNight(safeJSON('gd_sleep_log', []).find(function(s){ return s.date === day.date; }), day.sleep, day.date);
     if (!rec) return;
     if (rec.bedtime && rec.wakeTime) rec.consistency = computeConsistency(rec.bedtime, rec.wakeTime, rec.date);
     saveAutoSleepRow(rec);
     count++;
+    if (day.date === localDateStr()) showToast('ใช้การนอนจากนาฬิกา (Samsung Health)' + (localStorage.getItem('gd_polar_connected') === '1' ? ' ถ้า Polar ส่งมาจะใช้ของ Polar แทน' : ''), 'success');
   });
   return count;
 }
@@ -15645,7 +15650,7 @@ function computeDailyCheckin(log, forDate, debtOf) {
       metric('efficiency', 'Efficiency', '%', 0, 'up', function(s){ return s.timeInBed >= s.hours ? s.hours / s.timeInBed * 100 : null; }),
       metric('consistency', 'Consistency', '', 0, 'up', function(s){ return s.consistency; }),
       metric('hrv', 'HRV', 'ms', 0, 'up', function(s){ return s.hrv; }),
-      metric('rhr', 'Resting HR', 'bpm', 0, 'down', function(s){ return s.rhr; }),
+      metric('rhr', 'Resting HR', 'bpm', 0, 'down', function(s){ return rhrKind(s) === rhrKind(last) ? s.rhr : null; }),
       metric('nightHR', 'ชีพจรขณะหลับ', 'bpm', 0, 'down', function(s){ return s.nightHR; }),
       metric('respRate', 'อัตราหายใจ', '/นาที', 1, null, function(s){ return s.respRate; }),
       metric('strain', 'Cardio Strain', '', 0, null, function(s){ return s.polarStrain; })
@@ -16439,7 +16444,7 @@ function buildChatContext(){
     if (sd.recoveryScore) c += '  • Recovery Score: ' + sd.recoveryScore + '\n';
     if (sd.sleepScore)    c += '  • Sleep Score: ' + sd.sleepScore + (sd.scoreLabel ? ' (' + sd.scoreLabel + ')' : '') + '\n';
     c += '  • ระยะเวลานอน: ' + (sd.displayStr || (sd.hours + 'h')) + (sd.scoreLabel ? ' | คุณภาพ: ' + sd.scoreLabel : '') + '\n';
-    if (sd.rhr) c += '  • RHR: ' + sd.rhr + ' bpm\n';
+    if (sd.rhr) c += '  • RHR: ' + sd.rhr + ' bpm' + rhrNote(sd) + '\n';
     if (sd.hrv) {
       c += '  • HRV: ' + sd.hrv + ' ms';
       if (sd.hrvBaseline) { var p = ((sd.hrv - sd.hrvBaseline)/sd.hrvBaseline*100).toFixed(1); c += ' (' + (p>=0?'+':'') + p + '% vs baseline)'; }

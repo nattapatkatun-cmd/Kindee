@@ -1277,7 +1277,7 @@ test('the plan for the phone reminders waits for the cloud, matches the screen a
   await page.close();
 });
 
-test('a short night Polar skipped comes from Samsung Health, and Polar still wins', async () => {
+test('a short night Polar skipped comes from Samsung Health at once, and Polar still wins', async () => {
   const page = await openApp(browser, buildSeed());
   const r = await page.evaluate(async ([src, sample]) => {
     eval(src);
@@ -1291,11 +1291,16 @@ test('a short night Polar skipped comes from Samsung Health, and Polar still win
     applyPolarNights([{ date: today, hours: 4.5, bedtime: '01:15', wakeTime: '06:00', hrv: 50 }]);
     await syncFromWatch();
     out.polar = [row().hours, row().bedtime, row().deepSleep, row().hrv, S.sleepData.hours];
-    const at = (h) => { const d = new Date(today + 'T00:00:00'); d.setHours(h); return d; };
-    out.due = [isPolarNightDue(today, 7, at(8)), isPolarNightDue(today, 3, at(8)), isPolarNightDue(today, 7, at(13))];
+    // A longer night comes in at once too, whatever the time: an empty form looks like lost data.
+    localStorage.setItem('gd_sleep_log', '[]'); S.sleepData = null; loadSleepUI();
+    __db.health[today].sleep = Object.assign({}, sample.sleep, { hours: 4.2, timeInBed: 4.5 });
+    await syncFromWatch();
+    out.longer = [row().hours, S.sleepData.hours, _sleepFormIsBlank()];
+    applyPolarNights([{ date: today, hours: 4.1, bedtime: '01:15', wakeTime: '06:00' }]);
+    out.longer.push(row().hours);
     return out;
   }, [watchFBSource, require('./fixtures/watch/health.json')]);
-  assert.deepStrictEqual(r, { first: [3.25, '02:30', 58, true, 3.25], polar: [4.5, '01:15', null, 50, 4.5], due: [true, false, false] });
+  assert.deepStrictEqual(r, { first: [3.25, '02:30', 58, true, 3.25], polar: [4.5, '01:15', null, 50, 4.5], longer: [4.2, 4.2, false, 4.1] });
   await noErrors(page, 'short night');
   await page.close();
 });
