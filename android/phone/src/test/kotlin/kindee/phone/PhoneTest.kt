@@ -6,8 +6,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -132,6 +134,10 @@ class PhoneTest {
 
     private fun shot(name: String, s: ScreenState, onAllow: () -> Unit = {}, onScale: (String) -> Unit = {}) {
         compose.setContent { PhoneScreen(s, onAllow = onAllow, onScale = onScale, scaleName = { if ("arbo" in it) "arboleaf" else "eufy" }) }
+        draw(name)
+    }
+
+    private fun draw(name: String) {
         compose.waitForIdle()
         val view = compose.activity.window.decorView
         val out = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
@@ -156,5 +162,83 @@ class PhoneTest {
         compose.onNodeWithText("72.4 กก.").assertExists()
         compose.onNodeWithText("eufy").performClick()
         assertEquals("com.eufy", picked)
+    }
+
+    private val today = java.time.LocalDate.of(2026, 12, 28)
+    private class FakeCloud(val settings: Map<String, String> = emptyMap(), val rows: Map<String, List<Map<String, Any?>>> = emptyMap()) : Cloud {
+        override suspend fun setting(key: String) = settings[key]
+        override suspend fun all(collection: String, sinceDate: String?) =
+            rows[collection].orEmpty().filter { sinceDate == null || it["date"].toString() >= sinceDate }
+    }
+    private val watchPlan = File("../../test/fixtures/watch/plan.json").readText()   // Push on Sundays, rest on Mondays
+
+    @Test fun factsAreTodaysAndFromEveryPlaceTheyMayBe() = runBlocking {
+        val d = "2026-12-28"
+        val cloud = FakeCloud(mapOf("watchPlan" to watchPlan, "waterLog" to """{"$d":300}"""), mapOf(
+            "waterEvents" to listOf(mapOf("date" to d, "ml" to 250L), mapOf("date" to "2026-12-29", "ml" to 999L)),
+            "meals" to listOf(mapOf("id" to at(28, 12, 30), "date" to d, "calories" to 600.5, "protein" to 40L)),
+            "sleepLog" to listOf(mapOf("date" to d, "hours" to "6.5", "sleepScore" to 55L)),
+            "watchSessions" to listOf(mapOf("startedAt" to at(28, 8))),
+            "healthDays" to listOf(mapOf("date" to "2026-12-26", "rhr" to mapOf("bpm" to 58L)), mapOf("date" to d, "weight" to mapOf("kg" to 72.4)), mapOf("date" to "x"))))
+        val f = loadFacts(cloud, null, at(28, 18), 3000 to 8000, bkk)
+        assertEquals(listOf<Any?>(550, 2700, true, true, null, "Moderate", 6.5), listOf(f.waterMl, f.waterGoalMl, f.weighed, f.trained, f.workout, f.recovery, f.nightHours))
+        assertEquals(listOf(kindee.core.LoggedMeal(750, 600.5, 40.0)), f.meals)
+        assertEquals(mapOf(today.minusDays(2) to 58) to today, f.rhr to f.lastData)
+        loadFacts(FakeCloud(mapOf("watchPlan" to watchPlan)), null, at(27, 18), null, bkk).let { assertEquals("Push" to false, it.workout to it.trained) }
+        loadFacts(FakeCloud(), null, at(28, 18), null, bkk).let { assertEquals(listOf(null, null, null, false), listOf(it.waterGoalMl, it.nightHours, it.lastData, it.weighed)) }
+    }
+
+    private val shown get() = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+    private fun allowed(yes: Boolean = true) = shown.setNotificationsEnabled(yes)
+
+    @Test fun aReminderIsShownOnceAndSetsTheNextAlarm() = runBlocking {
+        allowed()
+        val alerts = Alerts(app, bkk)
+        val cloud = FakeCloud(mapOf("watchPlan" to watchPlan))
+        alerts.check(cloud, at(28, 8, 40))
+        val texts = shown.allNotifications.map { it.extras.getString("android.title") }
+        assertEquals(setOf("ชั่งน้ำหนักเช้านี้", "สรุปสัปดาห์ที่แล้ว"), texts.toSet())
+        assertEquals(at(28, 9), shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).nextScheduledAlarm!!.triggerAtTime)
+        app.getSystemService(android.app.NotificationManager::class.java).cancelAll()
+        alerts.check(cloud, at(28, 8, 50))
+        assertEquals(0, shown.size())
+
+        kindee.core.Rule.entries.forEach { alerts.turn(it, false) }
+        assertNull(shadowOf(app.getSystemService(android.app.AlarmManager::class.java)).nextScheduledAlarm)
+        alerts.check(cloud, at(29, 8, 40))
+        assertEquals("everything is off", 0, shown.size())
+        alerts.turn(kindee.core.Rule.WEIGHT, true)
+        allowed(false)
+        alerts.check(cloud, at(29, 8, 40))
+        assertEquals(0, shown.size())
+    }
+
+    @Test fun onlyANewerReleaseOfThePhoneAppIsOffered() = runBlocking {
+        fun release(tag: String, file: String = "kindee.apk") = """{"tag_name":"$tag","name":"0.9","assets":[{"name":"$file","browser_download_url":"https://x/y.apk"}]}"""
+        val updates = Updates(app)
+        assertEquals(Release(999, "0.9", "https://x/y.apk"), updates.look { release("phone-v999") })
+        assertEquals("asked again too soon", 999L, updates.look(every = 1000) { error("not called") }!!.code)
+        assertEquals(listOf(true, false), List(2) { updates.isNews(updates.known()!!) })
+        assertNull(updates.look { release("phone-v0") })
+        assertNull(Updates.parse(release("watch-v999")))
+        assertNull(Updates.parse(release("phone-v999", "notes.txt")))
+        assertNull(Updates.parse("""{"message":"Not Found"}"""))
+    }
+
+    @Test fun eachReminderHasASwitch() {
+        val all = HEART + WEIGHT + BACKGROUND
+        val alerts = Alerts(app, bkk)
+        var turned: Pair<kindee.core.Rule, Boolean>? = null
+        var updated = 0
+        compose.setContent {
+            PhoneScreen(ScreenState(signedIn = true, granted = all, wanted = all, canNotify = true, reminders = alerts.settings(), version = "0.4", update = Release(5, "0.5", "")),
+                onRule = { r, on -> turned = r to on }, onUpdate = { updated++ })
+        }
+        compose.onNodeWithText("อัปเดต").performClick()
+        assertEquals(1, updated)
+        kindee.core.Rule.entries.forEach { compose.onNodeWithTag(it.name).performScrollTo() }
+        compose.onNodeWithTag("CALORIES").performScrollTo().performClick()
+        assertEquals(kindee.core.Rule.CALORIES to true, turned)
+        draw("4-reminders")
     }
 }

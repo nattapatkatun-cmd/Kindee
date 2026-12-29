@@ -11,12 +11,14 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
@@ -26,7 +28,28 @@ class PhoneApp : Application() {
     val configured get() = FirebaseApp.getApps(this).isNotEmpty()
     val reader by lazy { HealthReader(this) }
     val sync by lazy { Sync(this, reader, ::upload) }
+    val alerts by lazy { Alerts(this) }
+    val updates by lazy { Updates(this) }
+    val updateError = MutableStateFlow<String?>(null)
     private val one = Mutex()
+    private val reminding = Mutex()
+
+    /** False when it should be tried again later. */
+    suspend fun remind(): Boolean = reminding.withLock {
+        val uid = if (configured) FirebaseAuth.getInstance().currentUser?.uid else null
+        if (uid == null) return true
+        try {
+            withTimeout(60_000) { alerts.check(FirestoreCloud(uid), steps = { runCatching { reader.steps() }.getOrNull() }) }
+            true
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Kindee", "reminders", e)
+            "PERMISSION_DENIED" in e.message.orEmpty()
+        }
+    }
 
     private suspend fun upload(date: String, doc: Map<String, Any>) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: error("ยังไม่ได้เข้าสู่ระบบ")
@@ -54,16 +77,19 @@ class PhoneApp : Application() {
     }
 }
 
+internal val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as PhoneApp
-        if (!HealthReader.available(app) || BACKGROUND !in app.reader.granted()) return Result.success()
-        return if (app.runSync()) Result.success() else Result.retry()
+        app.updates.look(every = 12 * 60 * 60 * 1000L)?.let { if (app.updates.isNews(it)) app.alerts.showUpdate(it.name) }
+        val synced = !HealthReader.available(app) || BACKGROUND !in app.reader.granted() || app.runSync()
+        // After the sync, for what it has just brought. This also sets the alarm again after a restart.
+        val reminded = app.remind()
+        return if (synced && reminded) Result.success() else Result.retry()
     }
 
     companion object {
-        private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-
         /** Kindee was opened. A worker, because the browser is in front by then, not this app. */
         fun now(context: Context) {
             val work = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(online).build()

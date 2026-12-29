@@ -77,6 +77,22 @@ Any of `weight`, `rhr` and `sleep` may be missing. The web app decides what to u
 - `sleep` is used only for a night that neither Polar nor the user filled (Polar needs about 4 hours), marked
   `hcNight`. If Polar delivers the night later, it replaces all of it
 
+## `settings/notifyPlan` (web app → phone app)
+
+`{ v: "<JSON string>" }`. What the phone's reminders need and only the web app computes. Sample: `notify.json`.
+
+| field | meaning |
+|---|---|
+| `date` | the app day it was computed on. `cal` and `pro` are valid for that day only |
+| `cal`, `pro` | today's goal from `getEffectiveGoalToday()` |
+| `bedtime` | tonight's recommended bedtime as the sleep card shows it, `HH:MM`, or null |
+| `meals` | `{ name, from, at }`: when each main meal is usually logged (median of 14 days), and when its slot starts |
+| `stall` | weight has not moved for two weeks while the goal is to lose or gain, outside a diet break |
+| `bodyCompDate` | date of the last body composition, or null |
+
+Everything else (`meals`, `waterEvents`, `weightLog`, `sleepLog`, `strengthLog`, `watchSessions`, `healthDays`,
+`watchPlan`) the phone reads itself, from the server, just before deciding. When to say what is `core/Reminders.kt`.
+
 ## Later
 
 SpO2, VO2 max, and skin temperature (Samsung Health Data SDK, not in Health Connect). Trends and AI

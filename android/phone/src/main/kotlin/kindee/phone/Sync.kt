@@ -61,7 +61,7 @@ class Sync(
         val today = appDay(now(), zone)
         // Health Connect gives 30 days back from the day access was granted. After that a few days
         // are enough (the scale or the watch may deliver late), until the access or the scale changes.
-        fun reading() = "2|" + (granted - BACKGROUND).sorted().joinToString() + "|" + scale
+        fun reading() = "2|" + granted.filter { it in HEART || it == WEIGHT }.sorted().joinToString() + "|" + scale
         val before = reading()
         val all = prefs.getString("done", null) != before
         val first = today.minusDays(if (all) 29 else 3)

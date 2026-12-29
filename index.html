@@ -2504,6 +2504,7 @@ function queueFBWrite(type, op, data) {
 // a reload (no persistence). Writing directly and queueing only "when FB_OK is false" lost
 // anything saved in that state once the app was closed before the network came back.
 function fbWrite(type, op, data) {
+  if (typeof publishNotifyPlanSoon === 'function') publishNotifyPlanSoon();   // goal, meal times, weight trend
   var item = queueFBWrite(type, op, data);
   if (!window.FB_OK || !window.FB) return;
   var p = null;
@@ -3215,7 +3216,7 @@ function mergeDateMapSetting(localKey, remote, settingKey) {
   if (behind) pushDateMapSetting(localKey, settingKey);
 }
 
-function render() { updateDash(); renderWeightCalChart(); renderLog(); renderFavorites(); updateSyncDot(); restoreDailySummary(); restoreOrGenerateWeeklySummary(); restoreRecoveryAdj(); detectAnomalies(); renderFitnessCharts(); }
+function render() { updateDash(); renderWeightCalChart(); renderLog(); renderFavorites(); updateSyncDot(); restoreDailySummary(); restoreOrGenerateWeeklySummary(); restoreRecoveryAdj(); detectAnomalies(); renderFitnessCharts(); publishNotifyPlanSoon(); }
 
 function restoreDailySummary() {
   try {
@@ -14924,6 +14925,7 @@ function syncSleepLog(data){
     window.FB.saveSleepLogEntry(rec).then(function(){ clearSyncDirty('gd_sleep_log', [rec.date], slStamp); }).catch(function(){});
   }
   if (typeof renderSleepTrendChart === 'function') renderSleepTrendChart();
+  if (typeof publishNotifyPlanSoon === 'function') publishNotifyPlanSoon();   // tonight's bedtime
 }
 
 // ==================== POLAR (AccessLink via the Worker) ====================
@@ -15253,6 +15255,7 @@ function disconnectPolar() {
 // ==================== WATCH ====================
 // The Wear OS app talks to Firestore only; the document shapes are in WATCH.md.
 //   out: settings/watchPlan   what to show (plan, last weights, rest times, water goal)
+//   out: settings/notifyPlan  what the phone app's reminders need that only this app computes
 //   in:  waterEvents/{id}     drinks, shared with this app
 //   in:  watchSessions/{id}   finished weight sessions, turned into log rows here
 //   in:  healthDays/{date}    scale weight, resting HR and sleep from the phone app (Health Connect)
@@ -15303,6 +15306,64 @@ function publishWatchPlan() {
     fbSaveSettingOrQueue('watchPlan', p);
     localStorage.setItem('gd_watch_plan_sig', sig);
   } catch(e) { console.warn('publishWatchPlan failed:', e); }
+}
+
+// When each main meal is usually logged: the median over the last 14 days, for a meal logged on at
+// least 60% of the days that have any. Uses the moment of logging (the id), not backdated entries.
+function mealHabits(meals, today) {
+  var from = new Date(today + 'T12:00:00'); from.setDate(from.getDate() - 14);
+  var since = localDateStr(from), byDay = {};
+  (meals || []).forEach(function(m){
+    var at = m && new Date(+m.id);
+    if (!m || !(m.date >= since && m.date < today) || !isFinite(at.getTime()) || localDateStr(at) !== m.date) return;
+    (byDay[m.date] = byDay[m.date] || []).push(at.getHours() * 60 + at.getMinutes());
+  });
+  var days = Object.keys(byDay);
+  if (days.length < 5) return [];
+  var hhmm = function(min){ return String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0'); };
+  return [['มื้อเช้า', 300, 660], ['มื้อเที่ยง', 660, 900], ['มื้อเย็น', 1020, 1260]].map(function(s){
+    var first = days.map(function(d){ return Math.min.apply(null, byDay[d].filter(function(t){ return t >= s[1] && t < s[2]; })); })
+      .filter(isFinite).sort(function(a,b){ return a - b; });
+    if (first.length < days.length * 0.6) return null;
+    return { name: s[0], from: hhmm(s[1]), at: hhmm(first[Math.floor(first.length / 2)]) };
+  }).filter(Boolean);
+}
+// Two weeks without movement while the goal is to move. Few or bunched weigh-ins prove nothing.
+function isWeightStalled(log, today) {
+  var from = new Date(today + 'T12:00:00'); from.setDate(from.getDate() - 14);
+  var since = localDateStr(from);
+  var rows = (log || []).filter(function(e){ return e.date >= since && e.date <= today && e.weight > 0; });
+  if (rows.length < 8) return false;
+  var dates = rows.map(function(e){ return e.date; }).sort();
+  if ((new Date(dates[dates.length - 1] + 'T12:00:00') - new Date(dates[0] + 'T12:00:00')) / 864e5 < 11) return false;
+  return Math.abs(weeklyWeightSlope(rows)) < 0.1;
+}
+function buildNotifyPlan() {
+  var today = localDateStr(), goal = getEffectiveGoalToday() || {};
+  var night = safeJSON('gd_sleep_log', []).find(function(s){ return s.date === today; });
+  // The same call as the sleep card, so both show one bedtime.
+  var bed = night && night.wakeTime ? computeGradualBedtimeTarget(night.wakeTime, today, computeSleepOpportunityHours(today), night.bedtime) : null;
+  var mode = normalizeGoalMode((S.profile || {}).goalType);
+  var comps = safeJSON('gd_body_comp_logs', []).map(function(r){ return r.date; }).filter(Boolean).sort();
+  return { v: 1, date: today, cal: Math.round(goal.cal || 0), pro: Math.round(goal.pro || 0), bedtime: bed ? bed.hhmm : null,
+    meals: mealHabits(S.meals, today),
+    stall: (mode === 'fat_loss' || mode === 'lean_gain') && !getDietBreakAdjGoal() && isWeightStalled(WT.log, today),
+    bodyCompDate: comps[comps.length - 1] || null };
+}
+// Like publishWatchPlan. Not before the first cloud load: half the data would be missing.
+var _notifyTimer = null;
+function publishNotifyPlan() {
+  if (!_watch.ready) return;
+  try {
+    var p = buildNotifyPlan(), sig = JSON.stringify(p);
+    if (localStorage.getItem('gd_notify_plan_sig') === sig) return;
+    fbSaveSettingOrQueue('notifyPlan', p);
+    localStorage.setItem('gd_notify_plan_sig', sig);
+  } catch(e) { console.warn('publishNotifyPlan failed:', e); }
+}
+function publishNotifyPlanSoon() {
+  clearTimeout(_notifyTimer);
+  _notifyTimer = setTimeout(publishNotifyPlan, 3000);
 }
 
 // A session as stored by the watch → checked values, or null when nothing in it is usable.
@@ -15538,7 +15599,7 @@ function syncFromWatch() {
   _watch.busy = true; _watch.last = Date.now();
   var offline = function(e){ console.warn('watch sync skipped:', e); };
   return Promise.all([syncWaterEvents().catch(offline), importWatchSessions().catch(offline), importHealthDays().catch(offline)])
-    .then(function(){ _watch.busy = false; _watch.ready = true; publishWatchPlan(); });
+    .then(function(){ _watch.busy = false; _watch.ready = true; publishWatchPlan(); publishNotifyPlan(); });
 }
 document.addEventListener('visibilitychange', function(){
   // Not before the first cloud load has merged the logs these are added to.

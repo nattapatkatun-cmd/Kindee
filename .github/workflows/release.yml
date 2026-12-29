@@ -1,0 +1,79 @@
+name: release phone app
+
+# Publishes the phone app as a GitHub release, which the installed app finds and offers as an update.
+# Does nothing until versionCode in android/phone/build.gradle.kts is raised. Needs two repository
+# secrets (android/README.md): the signing key of the installed app and google-services.json.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+concurrency: release-phone
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is there something to release?
+        id: v
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          SERVICES: ${{ secrets.GOOGLE_SERVICES_B64 }}
+        run: |
+          code=$(grep -oP 'versionCode = \K\d+' android/phone/build.gradle.kts)
+          name=$(grep -oP 'versionName = "\K[^"]+' android/phone/build.gradle.kts)
+          echo "tag=phone-v$code" >> "$GITHUB_OUTPUT"; echo "name=$name" >> "$GITHUB_OUTPUT"
+          if [ -z "$KEYSTORE" ] || [ -z "$SERVICES" ]; then
+            echo "::warning::The secrets ANDROID_KEYSTORE_B64 and GOOGLE_SERVICES_B64 are not set, so nothing is released (android/README.md)."
+          elif git ls-remote --exit-code origin "refs/tags/phone-v$code" > /dev/null; then
+            echo "phone-v$code is already released."
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+            mkdir -p ~/.android
+            printf %s "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+            printf %s "$SERVICES" | base64 -d > android/wear/google-services.json
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.v.outputs.go
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Test and build
+        if: steps.v.outputs.go
+        working-directory: android
+        run: |
+          set -o pipefail
+          for wait in 60 120 0; do
+            ./gradlew :core:test :phone:testDebugUnitTest :phone:assembleDebug 2>&1 | tee build.log && exit 0
+            grep -q 'status code 429' build.log && [ "$wait" -gt 0 ] || exit 1
+            sleep "$wait"
+          done
+
+      # An app signed with any other key could not be installed over the one on the phone.
+      - name: Check the signing key
+        if: steps.v.outputs.go
+        run: |
+          signer=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs android/phone/build/outputs/apk/debug/phone-debug.apk)
+          echo "$signer" | grep -q 65ec106b8c348d0ea9b8162a692bc19f9e1176c0350beeb53554f76b1561b594
+
+      - name: Publish
+        if: steps.v.outputs.go
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          NAME: ${{ steps.v.outputs.name }}
+        run: |
+          mv android/phone/build/outputs/apk/debug/phone-debug.apk kindee.apk
+          gh release create "$TAG" kindee.apk --target "$GITHUB_SHA" --title "$NAME" --latest --generate-notes
