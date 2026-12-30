@@ -47,7 +47,7 @@ Worker ตัวเดิมของคุณ (`kindee.ojo0308.workers.dev`) �
    |---|---|---|
    | `GEMINI_KEYS` | **Secret** (Encrypt) | key ทั้ง 4 ของคุณคั่นด้วย comma ไม่มีเว้นวรรค เช่น `AIzaX...,AIzaY...,AIzaZ...,AIzaW...` |
    | `FIREBASE_WEB_API_KEY` | Text | `AIzaSyBpbLSVFZ6Liml-QxmZYvoN_tkmxSmQGX0` (ค่า apiKey ใน firebaseConfig — เป็นค่า public อยู่แล้ว) |
-   | `DAILY_LIMIT` | Text | `20` (โควตา AI ต่อคนต่อวัน — ปรับได้ตามใจ) |
+   | `DAILY_LIMIT` | Text | `30` (โควตา AI ต่อคนต่อวัน — ปรับได้ตามใจ) |
    | `ALLOWED_ORIGIN` | Text | `https://nattapatkatun-cmd.github.io` |
 
 6. กด **Deploy** อีกครั้งหลังตั้งค่าเสร็จ
@@ -135,7 +135,7 @@ Worker ตัวเดิมของคุณ (`kindee.ojo0308.workers.dev`) �
   แค่ลบเงื่อนไข `isAllowed()` ออกจาก `firestore.rules` (เหลือแค่เช็ค uid) และ
   ลบส่วนเช็ค allowlist ออกจาก `worker.js` แล้ว publish/deploy ใหม่ — ไม่กระทบ
   auth หรือข้อมูลเดิมเลย เป็นแค่ flag เปิด/ปิด
-- **โควตา AI:** ผู้ใช้แต่ละคนใช้ AI ได้ `DAILY_LIMIT` ครั้ง/วัน (ตั้งไว้ 20)
+- **โควตา AI:** ผู้ใช้แต่ละคนใช้ AI ได้ `DAILY_LIMIT` ครั้ง/วัน (ตั้งไว้ 30)
   เกินแล้วจะขึ้นข้อความบอกในแอป — free tier ของ Gemini รับได้ ~250 req/วัน/key
   ดังนั้น 4 keys รองรับหลักสิบ users สบาย ๆ
 - **การ์ด "Gemini API Keys (สำรอง)" ใน Settings:** ไม่ต้องใช้แล้วในการใช้งานปกติ
