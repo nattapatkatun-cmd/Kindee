@@ -77,7 +77,9 @@ social jetlag it warns about two rows below.
 nights a week (Friday and Sunday) last night's bedtime is not that anchor — the habitual
 bedtime for **tonight's** bucket is. Crawling from a 02:00 Saturday prescribes 01:40
 before a 07:00 Monday and needs eight nights to arrive, so it never converges before the
-next weekend. Same reasoning as the outlier rule; they share a branch.
+next weekend. Same reasoning as the outlier rule; they share a branch. With 6 h of sleep debt or
+more the step is `BEDTIME_SHIFT_CAP_DEBT_MIN` (60), earlier only. Bedtimes already moved toward the goal are
+progress, never outliers: the 28-day median lags, and returning to it would undo them.
 
 **Gross vs net calories.** The calorie goal is `TDEE − deficit` where TDEE already contains
 workouts and NEAT. **Never compare `netCal` (intake − burn − NEAT) against the goal** —

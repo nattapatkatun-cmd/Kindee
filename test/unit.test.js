@@ -426,6 +426,7 @@ const SCHEDULE_PRELUDE = `
   var localStorage = { getItem: function(k){ return LS[k] || null; } };
   var DEBT = null;
   function computeSleepDebt(){ return DEBT; }
+  function safeJSON(k, d){ return LS[k] ? JSON.parse(LS[k]) : d; }
 `;
 const SCHEDULE_FNS = [
   'localDateStr', '_timeToMin', '_isWeekendDateStr', '_shiftDateStr', '_medianOf',
@@ -433,7 +434,7 @@ const SCHEDULE_FNS = [
   'computeTypicalBedtimeMin', 'computeTypicalWakeAnchor', 'computeGradualBedtimeTarget',
 ];
 const SCHEDULE_CONSTS = [
-  'BEDTIME_SHIFT_CAP_MIN', 'BEDTIME_OUTLIER_MIN', 'SCHEDULE_WINDOW_DAYS',
+  'BEDTIME_SHIFT_CAP_MIN', 'BEDTIME_SHIFT_CAP_DEBT_MIN', 'BEDTIME_OUTLIER_MIN', 'SCHEDULE_WINDOW_DAYS',
   'SCHEDULE_WINDOW_WIDE_DAYS', 'SCHEDULE_MIN_NIGHTS', 'WEEKEND_WAKE_MAX_LAG_MIN',
 ];
 const loadSchedule = () => load(SCHEDULE_FNS, { consts: SCHEDULE_CONSTS, prelude: SCHEDULE_PRELUDE });
@@ -596,7 +597,7 @@ test('while the bedtime is still far from the goal, the advice does not promise 
   ctx.DEBT = { hours: 14, nights: 14, needHours: 7 };
   ctx.LS['gd_sleep_log'] = JSON.stringify(buildSleepLog('2026-12-30', 28, () => ({ bedtime: '01:39', wakeTime: '06:12', hours: 4 })));
   const g = ctx.computeGradualBedtimeTarget('06:12', '2026-12-30', 7.6, '01:39');
-  assert.deepStrictEqual([g.hhmm, g.desiredHHMM, g.roomMin, g.short, g.nightsToGoal, g.repayMin], ['01:19', '21:51', 293, true, 11, 45]);
+  assert.deepStrictEqual([g.hhmm, g.desiredHHMM, g.roomMin, g.short, g.nightsToGoal, g.repayMin], ['00:39', '21:51', 333, true, 3, 45]);
 
   const text = load(['buildDebtPlanText', 'buildWeakPillarAction', 'expectedSleepText', 'hoursMinutes'], {
     consts: ['SLEEP_NEED_DEFAULT_HOURS'], prelude: 'function computeSleepNeedHours(){ return 7; }' });
@@ -605,7 +606,7 @@ test('while the bedtime is still far from the goal, the advice does not promise 
   const weak = text.buildWeakPillarAction(pillars, { date: '2026-12-30', hours: 4 }, g, opp);
   assert.match(weak, /ยังไม่ถึง 7 ชม\./);
   assert.doesNotMatch(weak, /เพื่อให้ถึง/);
-  assert.ok(weak.includes(text.hoursMinutes(4.5)), '293 min in bed at 93% is about 4 h 30: ' + weak);
+  assert.ok(weak.includes(text.hoursMinutes(310 / 60)), '333 min in bed at 93% is about 5 h 10: ' + weak);
   assert.doesNotMatch(text.buildDebtPlanText(ctx.DEBT, g), /45/, 'no extra 45 minutes on a night that is short already');
 
   // Someone whose habit already fits keeps the promise, and is not told to add the same minutes twice.
@@ -614,6 +615,40 @@ test('while the bedtime is still far from the goal, the advice does not promise 
   assert.deepStrictEqual([fits.hhmm, fits.short], ['21:51', false]);
   assert.match(text.buildWeakPillarAction(pillars, { date: '2026-12-30', hours: 4 }, fits, opp), /เพื่อให้ถึง 7 ชม\./);
   assert.match(text.buildDebtPlanText(ctx.DEBT, fits), /รวมเวลาใช้หนี้คืนละ 45 นาทีแล้ว/);
+});
+
+test('with a large sleep debt, following the bedtime reaches the goal instead of being sent back', () => {
+  const ctx = loadSchedule();
+  ctx.DEBT = { hours: 14, nights: 14, needHours: 7 };
+  // Habit 01:39 → 06:12 every night, up to Monday morning 2026-07-20.
+  const log = buildSleepLog('2026-07-20', 28, () => ({ bedtime: '01:39', wakeTime: '06:12', hours: 4 }));
+  const seen = [];
+  const follow = (date, bed) => {
+    log.push({ date, bedtime: bed, wakeTime: '06:12', hours: 6 });
+    ctx.LS['gd_sleep_log'] = JSON.stringify(log);
+    return ctx.computeGradualBedtimeTarget('06:12', date, 7.6, bed);
+  };
+  ctx.LS['gd_sleep_log'] = JSON.stringify(log);
+  let g = ctx.computeGradualBedtimeTarget('06:12', '2026-07-20', 7.6, '01:39');
+  seen.push(g.hhmm);
+  for (const d of ['21', '22', '23']) { g = follow('2026-07-' + d, g.hhmm); seen.push(g.hhmm); }
+  assert.deepStrictEqual(seen, ['00:39', '23:39', '22:39', '21:51'], 'an hour a night, never back toward 01:39');
+
+  // One late night (Thursday morning instead of 22:39): carry on from the night before it.
+  log.pop();
+  const late = follow('2026-07-23', '03:00');
+  assert.deepStrictEqual([late.outlier, late.anchorHHMM, late.anchorLabel, late.hhmm], [true, '23:39', 'เวลานอนล่าสุดก่อนหน้านี้', '22:39']);
+
+  // The same after a late weekend: Sunday night goes on from Thursday night, not from the 28-day habit.
+  log.pop();
+  follow('2026-07-23', '22:39'); follow('2026-07-24', '22:00'); follow('2026-07-25', '02:00');
+  const sunday = follow('2026-07-26', '02:00');
+  assert.deepStrictEqual([sunday.anchorHHMM, sunday.hhmm, sunday.returnedToSchedule], ['22:00', '21:51', true]);
+
+  // Less debt: 20 minutes a night as before, and the progress still counts.
+  ctx.DEBT = { hours: 5, nights: 14, needHours: 7 };
+  const slow = ctx.computeGradualBedtimeTarget('06:12', '2026-07-22', 7.6, '00:09');
+  assert.deepStrictEqual([slow.hhmm, slow.stepMin, slow.outlier], ['23:49', 20, false]);
 });
 
 test('the 20-minute phase-shift cap still governs shifts inside one bucket', () => {

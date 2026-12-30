@@ -4690,7 +4690,7 @@ function generateMorningRecovery() {
       (gradualBed.outlier ? ' (หลุดจากเวลาปกติ ~'+gradualBed.typicalHHMM+' — คืนนี้ระบบแนะนำให้กลับมาเวลาปกติเลย ไม่ไต่จากเวลาที่หลุด)' : '')+
       (gradualBed.debtHeld ? ' | มี Sleep Debt สะสม ระบบจึงไม่เลื่อนเวลานอนแนะนำให้ดึกลง' : '')+
       ' | เวลานอนแนะนำคืนนี้ (คำนวณโดยแอป): '+gradualBed.hhmm+
-      (gradualBed.short ? ' — ยังได้เวลาบนเตียงแค่ '+hoursMinutes(gradualBed.roomMin/60)+' เพราะค่อย ๆ ขยับคืนละ '+BEDTIME_SHIFT_CAP_MIN+' นาที ห้ามบอกว่าคืนนี้จะได้นอนครบตามที่ต้องการ' : '')+
+      (gradualBed.short ? ' — ยังได้เวลาบนเตียงแค่ '+hoursMinutes(gradualBed.roomMin/60)+' เพราะค่อย ๆ ขยับคืนละ '+gradualBed.stepMin+' นาที ห้ามบอกว่าคืนนี้จะได้นอนครบตามที่ต้องการ' : '')+
       ' | '+describeWakeAnchor(gradualBed)+
       (oppPrompt && oppPrompt.bufferMin > 0
         ? ' | เวลาบนเตียงเป้าหมาย '+oppPrompt.hours+' ชม. เพื่อให้หลับจริง '+oppPrompt.need+' ชม. (เผื่อ onset latency/ตื่นกลางดึก '+oppPrompt.bufferMin+' นาที ที่ประสิทธิภาพการนอน '+oppPrompt.effPct+'%) — อย่าสับสนกับตัวเลข need ด้านล่าง'
@@ -14501,16 +14501,17 @@ function normalizeRecoveryResult(r, sd) {
         ' ชม. (เผื่อ ' + oppInfo.bufferMin + ' นาที — ประสิทธิภาพการนอน' +
         (oppInfo.measured ? 'ของคุณ ' : 'ตั้งต้น ') + oppInfo.effPct + '%)');
     }
-    if (gradualBed.outlier) bedNotes.push('เมื่อคืนนอนหลุดตาราง (' + gradualBed.fromBedtime + ') — คืนเดียวไม่ได้เลื่อนนาฬิกาชีวภาพ คืนนี้กลับมานอนเวลาปกติของคุณ (~' + gradualBed.typicalHHMM + ') ได้เลย ไม่ต้องไต่จากเวลาที่หลุด');
+    if (gradualBed.outlier) bedNotes.push('เมื่อคืนนอนหลุดตาราง (' + gradualBed.fromBedtime + ') — คืนเดียวไม่ได้เลื่อนนาฬิกาชีวภาพ คืนนี้นับจากเวลาปกติของคุณ (~' + gradualBed.typicalHHMM + ') ไม่ต้องไต่จากเวลาที่หลุด');
     if (gradualBed.debtHeld) bedNotes.push('มี Sleep Debt สะสม จึงไม่เลื่อนเวลานอนให้ดึกลงตาม wake time ที่สายกว่าปกติ');
-    if (gradualBed.returnedToSchedule) bedNotes.push('เมื่อคืนเป็นคืนวันหยุด (นอน ' + gradualBed.fromBedtime + ') คืนนี้กลับเข้าตารางวันธรรมดา — ไม่ต้องไต่ทีละ ' + BEDTIME_SHIFT_CAP_MIN + ' นาที เพราะ ' + gradualBed.anchorHHMM + ' คือตารางเดิมของคุณอยู่แล้ว ไม่ใช่ตารางใหม่ที่ต้องย้ายไป; คืนนี้อาจหลับยากกว่าปกติ ให้ยึดเวลาตื่นพรุ่งนี้เป็นหลักแล้วแรงกดดันการนอนจะกลับมาเอง');
+    if (gradualBed.returnedToSchedule) bedNotes.push('เมื่อคืนเป็นคืนวันหยุด (นอน ' + gradualBed.fromBedtime + ') คืนนี้กลับเข้าตารางวันธรรมดา — ไม่ต้องไต่ทีละ ' + gradualBed.stepMin + ' นาที เพราะ ' + gradualBed.anchorHHMM + ' คือตารางเดิมของคุณอยู่แล้ว ไม่ใช่ตารางใหม่ที่ต้องย้ายไป; คืนนี้อาจหลับยากกว่าปกติ ให้ยึดเวลาตื่นพรุ่งนี้เป็นหลักแล้วแรงกดดันการนอนจะกลับมาเอง');
     // The step is measured from the anchor, which on an outlier or bucket-change night is
     // the habitual time rather than last night's bedtime — naming the wrong one here is
     // what made the old note read as a contradiction of the row above it.
-    if (gradualBed.short && gradualBed.nightsToGoal) bedNotes.push('เริ่มจาก' + (gradualBed.anchorIsTypical ? 'เวลานอนประจำ ' : 'เมื่อคืน ') + gradualBed.anchorHHMM +
-      ' ขยับเร็วขึ้นคืนละ ' + BEDTIME_SHIFT_CAP_MIN + ' นาที อีกราว ' + gradualBed.nightsToGoal + ' คืนจะถึง ' + gradualBed.desiredHHMM + ' ซึ่งได้หลับครบ' +
-      (gradualBed.repayMin ? ' พร้อมเวลาใช้หนี้การนอนอีก ' + gradualBed.repayMin + ' นาที' : ''));
-    else if (gradualBed.shifted) bedNotes.push('ขยับจาก' + (gradualBed.anchorIsTypical ? 'เวลานอนประจำ ' : 'เมื่อคืน ') + gradualBed.anchorHHMM + ' ทีละ ' + BEDTIME_SHIFT_CAP_MIN + ' นาที — เป้าหมายสุดท้าย ' + gradualBed.desiredHHMM + ', ค่อย ๆ ปรับเพื่อไม่ให้ผิดจังหวะนาฬิกาชีวภาพ');
+    if (gradualBed.short && gradualBed.nightsToGoal) bedNotes.push('เริ่มจาก' + gradualBed.anchorLabel + ' ' + gradualBed.anchorHHMM +
+      ' ขยับเร็วขึ้นคืนละ ' + gradualBed.stepMin + ' นาที อีกราว ' + gradualBed.nightsToGoal + ' คืนจะถึง ' + gradualBed.desiredHHMM + ' ซึ่งได้หลับครบ' +
+      (gradualBed.repayMin ? ' พร้อมเวลาใช้หนี้การนอนอีก ' + gradualBed.repayMin + ' นาที' : '') +
+      (gradualBed.stepMin > BEDTIME_SHIFT_CAP_MIN ? ' รับแสงแดดหลังตื่นทุกเช้าจะช่วยให้หลับได้เร็วขึ้น' : ''));
+    else if (gradualBed.shifted) bedNotes.push('ขยับจาก' + gradualBed.anchorLabel + ' ' + gradualBed.anchorHHMM + ' ทีละ ' + gradualBed.stepMin + ' นาที — เป้าหมายสุดท้าย ' + gradualBed.desiredHHMM + ', ค่อย ๆ ปรับเพื่อไม่ให้ผิดจังหวะนาฬิกาชีวภาพ');
     r.sleep_actions.target_bedtime = gradualBed.hhmm + (bedNotes.length ? ' (' + bedNotes.join('; ') + ')' : '');
   }
   var sdDebtForActions = (typeof computeSleepDebt === 'function') ? computeSleepDebt(sdRef.date) : null;
@@ -15042,6 +15043,9 @@ function computeConsistency(bedtime, wakeTime, today){
 // Max minutes/night a target bedtime may move from the last actual bedtime —
 // shifting faster than this outruns melatonin-onset adjustment (CBT-I / phase-shift convention).
 var BEDTIME_SHIFT_CAP_MIN = 20;
+// With 6 h of sleep debt or more the user chose to move faster. An hour a day, earlier, is what
+// gradual-advance studies kept up with in morning light; two hours was too fast (PMC1249488).
+var BEDTIME_SHIFT_CAP_DEBT_MIN = 60;
 // A single night this far off the habitual bedtime is an aberration, not a
 // schedule change — the circadian clock stays where the habit is.
 var BEDTIME_OUTLIER_MIN = 60;
@@ -15213,14 +15217,16 @@ function computeGradualBedtimeTarget(wakeTime, forDate, goalHours, lastBedtime) 
     wakeAnchorCapped: wakeAnchor ? wakeAnchor.capped : false,
     wakeFallbackHHMM: wakeAnchor ? null : fmt(_timeToMin(wakeTime, false))
   };
-  // What the target really allows. While the bedtime is still being moved 20 minutes a night it
+  var stepMin = BEDTIME_SHIFT_CAP_MIN;
+  // What the target really allows. While the bedtime is still being moved a step a night it
   // can be hours short of the need, and the advice must not promise otherwise.
   function result(o) {
     for (var k in anchorMeta) o[k] = anchorMeta[k];
     o.roomMin = ((Math.round(anchorWakeMin) - _timeToMin(o.hhmm, false)) % 1440 + 1440) % 1440;
     o.short = o.roomMin < goalH * 60 - 10;
     var toGo = _timeToMin(o.hhmm, true) - _timeToMin(o.desiredHHMM, true);
-    o.nightsToGoal = toGo > 0 ? Math.ceil(toGo / BEDTIME_SHIFT_CAP_MIN) : 0;
+    o.nightsToGoal = toGo > 0 ? Math.ceil(toGo / stepMin) : 0;
+    o.stepMin = stepMin;
     o.repayMin = repayMin;
     return o;
   }
@@ -15242,21 +15248,36 @@ function computeGradualBedtimeTarget(wakeTime, forDate, goalHours, lastBedtime) 
   // needs eight nights to arrive, by which point it is the weekend again: it can never
   // converge. Same reasoning as the outlier rule above, so they share the branch.
   var bucketChanged = lastNightWeekend !== tonightWeekend;
+  // A bedtime already moved from the habit toward the goal is progress, not an aberration. The
+  // 28-day median lags behind it, and going back to that would undo what the user just did.
+  function onTheWay(min) { return typicalMin != null && min < typicalMin && min >= desiredAnchored - BEDTIME_OUTLIER_MIN; }
+  if (onTheWay(lastBedMin)) { isOutlier = false; bucketChanged = false; }
   var useTypicalAnchor = (isOutlier || bucketChanged) && typicalMin != null;
+  // After a weekend or one late night, "home" is where the last night like tonight had got to.
+  var resumed = false;
+  if (useTypicalAnchor) {
+    var weekAgo = _shiftDateStr(forDate, -7);
+    var prev = safeJSON('gd_sleep_log', []).filter(function(s) {
+      return s.bedtime && s.date < forDate && s.date >= weekAgo && _isWeekendDateStr(s.date) === tonightWeekend;
+    }).sort(function(a, b) { return a.date < b.date ? 1 : -1; })[0];
+    if (prev && onTheWay(_timeToMin(prev.bedtime, true))) { typicalMin = _timeToMin(prev.bedtime, true); resumed = true; }
+  }
   var anchorMin = useTypicalAnchor ? typicalMin : lastBedMin;
   var diff = desiredAnchored - anchorMin;
-  var targetMin = Math.abs(diff) <= BEDTIME_SHIFT_CAP_MIN ? desiredAnchored : anchorMin + (diff > 0 ? 1 : -1) * BEDTIME_SHIFT_CAP_MIN;
+  if (diff < 0 && debtForTarget && debtForTarget.hours >= 6) stepMin = BEDTIME_SHIFT_CAP_DEBT_MIN;
+  var targetMin = Math.abs(diff) <= stepMin ? desiredAnchored : anchorMin + (diff > 0 ? 1 : -1) * stepMin;
   // Debt may only pull the bedtime EARLIER (via repayMin above) or hold it — never
   // let a late wake time push the recommended bedtime later while a debt is unpaid.
   var debt = debtForTarget;
   var debtHeld = false;
   if (debt && debt.hours >= 3 && targetMin > anchorMin) { targetMin = anchorMin; debtHeld = true; }
-  return result({ hhmm: fmt(targetMin), shifted: Math.abs(diff) > BEDTIME_SHIFT_CAP_MIN && !isOutlier && !debtHeld,
+  return result({ hhmm: fmt(targetMin), shifted: Math.abs(diff) > stepMin && !isOutlier && !debtHeld,
            fromBedtime: fromBed, desiredHHMM: fmt(desiredAnchored),
            outlier: isOutlier, typicalHHMM: typicalMin != null ? fmt(typicalMin) : null, debtHeld: debtHeld,
            // The step is measured from here, which is NOT last night's bedtime on a
            // bucket-change or outlier night — the UI note has to name the right one.
            anchorHHMM: fmt(anchorMin), anchorIsTypical: useTypicalAnchor,
+           anchorLabel: resumed ? 'เวลานอนล่าสุดก่อนหน้านี้' : useTypicalAnchor ? 'เวลานอนประจำ' : 'เมื่อคืน',
            // Weekend → weekday only: the "going home" direction, worth calling out because
            // the jump is large and deliberate. Friday night is a real gradual shift instead.
            returnedToSchedule: bucketChanged && !isOutlier && !tonightWeekend && useTypicalAnchor &&
