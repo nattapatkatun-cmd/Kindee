@@ -1922,3 +1922,26 @@ test('heart rate zones and the check-in average leave out awake readings of the 
   assert.strictEqual(rhr({ rhr: 53 }).diff, 3);
   assert.deepStrictEqual([rhr({ rhr: 80, rhrAuto: 80 }).value, rhr({ rhr: 80, rhrAuto: 80 }).diff], [80, null]);
 });
+
+// ── Dashboard: what is missing today, and consistency ─────────────────────────
+test('the macro gap shows for missing protein, and for calories only in the evening', () => {
+  const ctx = load(['macroGap', 'macroGapText'], { prelude: 'var MACRO_GAP_PROTEIN_G = 20, MACRO_GAP_KCAL = 200, MACRO_GAP_EVENING_HOUR = 17;' });
+  const goal = { cal: 1800, pro: 150 };
+  const text = (n, cal, pro, hour) => { const g = ctx.macroGap(n, { cal, pro }, goal, hour); return g && ctx.macroGapText(g); };
+  assert.strictEqual(text(0, 0, 0, 12), null, 'nothing logged');
+  assert.strictEqual(text(1, 620, 42, 9), 'ขาดโปรตีน 108g · เหลือ 1180 kcal');
+  assert.strictEqual(text(2, 1300, 130, 19), 'ขาดโปรตีน 20g · เหลือ 500 kcal');
+  assert.strictEqual(text(2, 1300, 131, 12), null, 'protein is close and the day is long');
+  assert.strictEqual(text(2, 1300, 131, 25), 'เหลือ 500 kcal', '01:00 is still the evening of the same day');
+  assert.strictEqual(text(3, 1601, 140, 20), null, 'close enough on both');
+  assert.strictEqual(text(3, 1900, 100, 20), 'ขาดโปรตีน 50g · เกินเป้า 100 kcal');
+});
+
+test('a day scores 0–3: calories near goal, protein reached, slept or trained', () => {
+  const ctx = load(['consistencyScore'], { prelude: 'var CONSISTENCY_CAL_TOL = 0.10, CONSISTENCY_PRO_MIN = 0.90;' });
+  const s = (d) => ctx.consistencyScore(Object.assign({ meals: 3, cal: 0, pro: 0 }, d), { cal: 1800, pro: 150 });
+  assert.strictEqual(s({ cal: 1980, pro: 135, slept: true, trained: true }), 3);
+  assert.strictEqual(s({ cal: 1981, pro: 134 }), 0);
+  assert.strictEqual(s({ cal: 1620, pro: 134 }), 1);
+  assert.strictEqual(s({ meals: 0, trained: true }), 1);
+});

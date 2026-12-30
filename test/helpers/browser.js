@@ -81,6 +81,22 @@ async function openApp(browser, seed, { settleMs = 1800 } = {}) {
   return page;
 }
 
+/**
+ * Reload, starting from exactly what the page has stored.
+ *
+ * On a busy machine Chromium can start the new page before it has handed over what the old one
+ * wrote. The app then opens on stale data, and openApp()'s seeding, not seeing its own marker,
+ * writes the seed over the rest. Runs after that seeding, so what was really stored wins.
+ */
+async function reopen(page) {
+  const stored = await page.evaluate(() => Object.assign({}, localStorage));
+  await page.addInitScript((data) => {
+    localStorage.clear();
+    for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v);
+  }, stored);
+  await page.reload({ waitUntil: 'load' });
+}
+
 /** All errors seen so far, including the app's own visible error toast. Deduplicated. */
 async function errorsFor(page) {
   const toast = await page.errorToast();
@@ -101,4 +117,4 @@ async function openWeightAnalysis(page) {
   });
 }
 
-module.exports = { APP_PATH, launch, openApp, errorsFor, openWeightAnalysis };
+module.exports = { APP_PATH, launch, openApp, reopen, errorsFor, openWeightAnalysis };
