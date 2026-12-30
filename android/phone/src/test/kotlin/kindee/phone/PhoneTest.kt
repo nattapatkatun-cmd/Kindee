@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,7 +35,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w400dp-h880dp-420dpi", application = Application::class)
+@Config(sdk = [36], qualifiers = "w400dp-h880dp-night-420dpi", application = Application::class)
 class PhoneTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
@@ -159,9 +160,17 @@ class PhoneTest {
         val all = HEART + WEIGHT + BACKGROUND
         shot("3-ready", ScreenState(signedIn = true, granted = all, wanted = all, report = Report(
             at(27, 21), listOf("com.arboleaf.scale", "com.eufy"), "com.arboleaf.scale", 72.4, "2026-12-27", 58, "2026-12-27", 3.25, "2026-12-27")), onScale = { picked = it })
-        compose.onNodeWithText("72.4 กก.").assertExists()
+        listOf("72.4 กก.", "3:15 ชม.", "58 bpm").forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithText("eufy").performClick()
         assertEquals("com.eufy", picked)
+    }
+
+    @Config(qualifiers = "w360dp-h780dp-notnight-420dpi")
+    @Test fun lightAndNarrow() {
+        val all = HEART + WEIGHT + BACKGROUND
+        shot("6-light", ScreenState(signedIn = true, granted = all, wanted = all, canNotify = true, reminders = Alerts(app, bkk).settings(), report = Report(
+            at(27, 21), listOf("com.arboleaf.scale"), "com.arboleaf.scale", 72.45, "2026-12-27", 58, "2026-12-27", 10.25, "2026-12-27")))
+        compose.onNodeWithText("arboleaf").assertDoesNotExist()   // one scale, already in use
     }
 
     private val today = java.time.LocalDate.of(2026, 12, 28)
@@ -213,6 +222,81 @@ class PhoneTest {
         assertEquals(0, shown.size())
     }
 
+    private fun water(ml: Int = 0) = FakeCloud(mapOf("watchPlan" to watchPlan), mapOf("waterEvents" to listOf(mapOf("date" to "2026-12-28", "ml" to ml))))
+    private fun tap(p: android.app.PendingIntent) = WaterReceiver().onReceive(app, shadowOf(p).savedIntent)
+
+    @Test fun waterIsLoggedFromTheReminderOnceAndSentWhenThereIsAConnection() = runBlocking {
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        allowed()
+        val alerts = Alerts(app, bkk)
+        val drinks = Drinks(app, bkk)
+        kindee.core.Rule.entries.forEach { alerts.turn(it, it == kindee.core.Rule.WATER) }
+        alerts.check(water(), at(28, 15, 5))
+        val buttons = shown.allNotifications.single().actions
+        assertEquals(listOf("+250 ml", "+500 ml"), buttons.map { it.title })
+
+        tap(buttons[1].actionIntent)
+        assertEquals("gone at once", 0, shown.size())
+        tap(buttons[1].actionIntent)
+        tap(buttons[0].actionIntent)
+        val drink = drinks.waiting().single()
+        assertEquals(500 to "phone", drink.ml to drink.src)
+        assertEquals(1, WorkManager.getInstance(app).getWorkInfosForUniqueWork("drinks").get().size)
+
+        assertTrue(runCatching { drinks.send { error("offline") } }.isFailure)
+        val stored = mutableListOf<kindee.core.WaterEvent>()
+        drinks.send { stored += it }
+        drinks.send { stored += it }
+        assertEquals("kept while offline, then sent once, as the same document", listOf(drink), stored)
+
+        alerts.check(water(), at(28, 19, 5))
+        tap(shown.allNotifications.single().actions[0].actionIntent)
+        assertEquals("the next reminder counts again", listOf(250), drinks.waiting().map { it.ml })
+    }
+
+    @Test fun aDrinkBelongsToTheAppDayOfTheTap() {
+        val drinks = Drinks(app, bkk)
+        assertTrue(drinks.add(250, "a", at(28, 3, 59)))
+        assertTrue(drinks.add(250, "b", at(28, 4)))
+        assertEquals(listOf("2026-12-27", "2026-12-28"), drinks.waiting().map { it.date })
+    }
+
+    @Test fun aReminderOpensItsPage() = runBlocking {
+        allowed()
+        val alerts = Alerts(app, bkk)
+        fun opens(n: android.app.Notification) = shadowOf(n.contentIntent).savedIntent
+        alerts.check(FakeCloud(mapOf("watchPlan" to watchPlan)), at(28, 8, 40))
+        val weight = shown.allNotifications.single { it.extras.getString("android.title") == "ชั่งน้ำหนักเช้านี้" }.let(::opens)
+        assertEquals(KindeeActivity::class.java.name, weight.component!!.className)
+        assertTrue("or Android would not navigate a second time", !weight.filterEquals(KindeeActivity.at(app, "weight")))
+
+        // Through the browser helper, which drops an address it does not trust.
+        val browser = android.content.ComponentName("a.browser", "a.browser.Main")
+        shadowOf(app.packageManager).addActivityIfNotPresent(browser)
+        shadowOf(app.packageManager).addIntentFilterForActivity(browser, android.content.IntentFilter(Intent.ACTION_VIEW).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE); addCategory(Intent.CATEGORY_DEFAULT); addDataScheme("http"); addDataScheme("https")
+        })
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        KindeeActivity.markSetupSeen(app)
+        val kindee = Robolectric.buildActivity(KindeeActivity::class.java, weight).create()
+        val urls = generateSequence(shadowOf(kindee.get())::getNextStartedActivity).mapNotNull { it.dataString }.toList()
+        kindee.destroy()
+        assertEquals(listOf("https://nattapatkatun-cmd.github.io/Kindee/#go=weight"), urls)
+
+        app.getSystemService(android.app.NotificationManager::class.java).cancelAll()
+        alerts.showUpdate("0.6")
+        assertEquals(MainActivity::class.java.name, opens(shown.allNotifications.single()).component!!.className)
+    }
+
+    @Test fun theTestNotificationIsNotOneOfTheDaysReminders() = runBlocking {
+        allowed()
+        val alerts = Alerts(app, bkk)
+        repeat(kindee.core.Reminders.MAX_A_DAY + 1) { alerts.showTest() }
+        assertEquals(1, shown.size())
+        alerts.check(FakeCloud(mapOf("watchPlan" to watchPlan)), at(28, 8, 40))
+        assertEquals("both reminders still come", 3, shown.size())
+    }
+
     @Test fun onlyANewerReleaseOfThePhoneAppIsOffered() = runBlocking {
         fun release(tag: String, file: String = "kindee.apk") = """{"tag_name":"$tag","name":"0.9","assets":[{"name":"$file","browser_download_url":"https://x/y.apk"}]}"""
         val updates = Updates(app)
@@ -230,15 +314,25 @@ class PhoneTest {
         val alerts = Alerts(app, bkk)
         var turned: Pair<kindee.core.Rule, Boolean>? = null
         var updated = 0
+        var tested = 0
+        var timed: kindee.core.Rule? = null
         compose.setContent {
-            PhoneScreen(ScreenState(signedIn = true, granted = all, wanted = all, canNotify = true, reminders = alerts.settings(), version = "0.4", update = Release(5, "0.5", "")),
-                onRule = { r, on -> turned = r to on }, onUpdate = { updated++ })
+            PhoneScreen(ScreenState(signedIn = true, granted = all, wanted = all, canNotify = true, reminders = alerts.settings(), version = "0.5", update = Release(6, "0.6", "")),
+                onRule = { r, on -> turned = r to on }, onUpdate = { updated++ }, onTime = { timed = it }, onTest = { tested++ })
         }
-        compose.onNodeWithText("อัปเดต").performClick()
+        compose.onNodeWithText("เปิดอยู่ 11/14").assertExists()
+        compose.onNodeWithText("ทดสอบแจ้งเตือน").performClick()
+        assertEquals(1, tested)
+        draw("4-reminders-closed")
+        compose.onNodeWithTag("WEIGHT").assertDoesNotExist()
+        listOf("ร่างกาย", "อาหาร", "ออกกำลังกาย", "สุขภาพ", "สรุปและระบบ").forEach { compose.onNodeWithText(it).performScrollTo().performClick() }
+        compose.onAllNodesWithText("08:30")[0].performScrollTo().performClick()
+        assertEquals(kindee.core.Rule.WEIGHT, timed)
+        compose.onNodeWithText("อัปเดต").performScrollTo().performClick()
         assertEquals(1, updated)
         kindee.core.Rule.entries.forEach { compose.onNodeWithTag(it.name).performScrollTo() }
         compose.onNodeWithTag("CALORIES").performScrollTo().performClick()
         assertEquals(kindee.core.Rule.CALORIES to true, turned)
-        draw("4-reminders")
+        draw("5-reminders-open")
     }
 }

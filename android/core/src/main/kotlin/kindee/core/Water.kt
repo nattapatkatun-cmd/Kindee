@@ -5,8 +5,8 @@ data class WaterEvent(val id: String, val date: String, val ml: Int, val at: Lon
     fun toDoc(): Map<String, Any> = mapOf("id" to id, "date" to date, "ml" to ml.toLong(), "at" to at, "src" to src)
 
     companion object {
-        fun drink(ml: Int, now: Long, suffix: String, date: String = appDay(now).toString()) =
-            WaterEvent("$now-$suffix", date, ml, now, "watch")
+        fun drink(ml: Int, now: Long, suffix: String, date: String = appDay(now).toString(), src: String = "watch") =
+            WaterEvent("$now-$suffix", date, ml, now, src)
 
         /** Null for anything the web app would not count either. */
         fun fromDoc(d: Map<String, Any?>): WaterEvent? {

@@ -23,6 +23,12 @@ class RemindersTest {
         assertNull(parseNotifyPlan("nonsense"))
     }
 
+    @Test fun `every reminder opens a page the web app knows, except the one about syncing`() {
+        val links = json.decodeFromString<Map<String, String>>(File(System.getProperty("fixtures"), "links.json").readText())
+        assertEquals(links, Rule.entries.mapNotNull { r -> r.page?.let { r.name to it } }.toMap())
+        assertEquals(listOf(Rule.SYNC), Rule.entries.filter { it.page == null })
+    }
+
     @Test fun `water only when behind, once per check`() {
         val f = Facts(waterGoalMl = 2800, waterMl = 300)
         assertEquals(1, titles(at(15, 5), f, Rule.WATER).size)

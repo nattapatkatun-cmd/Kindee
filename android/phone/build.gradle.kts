@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.nattapatkatun_cmd.kindee"
         minSdk = 34   // Health Connect is part of the system from here on
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
     }
     sourceSets["main"].kotlin.directories.add("../shared/kotlin")
     // The launcher icon.

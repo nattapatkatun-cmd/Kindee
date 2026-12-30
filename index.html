@@ -3407,6 +3407,32 @@ function showPage(id) {
   if(targetId==='settings') syncProfileWeightFromLatestCheckin();
 }
 
+// Pages the phone app's reminders open, as #go=<key> (Rule.page in android/core; WATCH.md). In the
+// hash because the query is Polar's: initPolar() still needs ?code=…&state=polar-… after this ran.
+var DEEP_LINKS = {
+  'dashboard': ['dashboard'], 'analyze': ['analyze'], 'weight': ['weight'],
+  'fitness-today': ['fitness', 'today'], 'fitness-sleep': ['fitness', 'sleep'], 'fitness-insights': ['fitness', 'insights']
+};
+function openDeepLink() {
+  var m = /^#go=([a-z-]+)$/.exec(location.hash);
+  if (!m) return;
+  // Removed at once, so that a refresh stays where the user went since.
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!Object.prototype.hasOwnProperty.call(DEEP_LINKS, m[1])) return;
+  var to = DEEP_LINKS[m[1]];
+  window.closeChat(); closeQuickLogSheet();
+  var hub = document.getElementById('hub-add-overlay'); if (hub) hub.remove();
+  if (to[0] === 'dashboard') dashGoToday();   // it may have been left on a past day
+  showPage(to[0]);
+  if (to[1]) showFitnessTab(to[1]);
+  window.scrollTo(0, 0);
+}
+// Kindee already open: the browser only changes the hash and does not load the page again.
+window.addEventListener('hashchange', openDeepLink);
+document.addEventListener('DOMContentLoaded', function(){
+  try { openDeepLink(); } catch(e){ console.error('deep link failed:', e); }
+});
+
 // Meal label
 function selLabel(btn, label) {
   document.querySelectorAll('#mealLabels .label-btn').forEach(function(b){b.classList.remove('active');});

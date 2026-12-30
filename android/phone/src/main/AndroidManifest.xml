@@ -61,8 +61,10 @@
             android:exported="true"
             android:label="@string/sync_settings"
             android:launchMode="singleTask"
+            android:theme="@style/Sync"
             android:taskAffinity="" />
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <receiver android:name=".WaterReceiver" android:exported="false" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
         <!-- Health Connect does not show its permission screen without this. The main screen says
              what is read and why. -->

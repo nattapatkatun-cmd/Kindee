@@ -27,6 +27,18 @@ enum class Rule(val group: String, val title: String, val about: String, val on:
     SYNC("สรุปและระบบ", "ซิงค์มีปัญหา", "ไม่มีข้อมูลเข้าเกิน 2 วัน", true, 9 * 60),
 }
 
+/** What a tapped reminder opens in Kindee: a key of DEEP_LINKS in index.html. Null = the sync screen. */
+val Rule.page: String?
+    get() = when (this) {
+        Rule.WATER, Rule.PROTEIN, Rule.CALORIES -> "dashboard"
+        Rule.MEAL -> "analyze"
+        Rule.WEIGHT, Rule.STALL, Rule.BODYCOMP -> "weight"
+        Rule.WORKOUT, Rule.STEPS -> "fitness-today"
+        Rule.BED, Rule.RECOVERY, Rule.RHR -> "fitness-sleep"
+        Rule.WEEKLY -> "fitness-insights"
+        Rule.SYNC -> null
+    }
+
 @Serializable
 data class MealHabit(val name: String, val from: String, val at: String)
 

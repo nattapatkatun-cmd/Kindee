@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
             PhoneScreen(
                 state.copy(updateError = failed),
                 onSignIn = ::signIn,
-                onSignOut = { FirebaseAuth.getInstance().signOut(); app.sync.forget(); app.alerts.forget(); refresh() },
+                onSignOut = { FirebaseAuth.getInstance().signOut(); app.sync.forget(); app.alerts.forget(); app.drinks.forget(); refresh() },
                 onAllow = ::allow,
                 onSync = ::refresh,
                 onScale = { app.sync.scale = it; refresh() },
@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
                 onRule = ::turn,
                 onTime = ::pickTime,
                 onUpdate = ::update,
+                onTest = app.alerts::showTest,
             )
         }
     }

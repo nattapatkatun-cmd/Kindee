@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sync screen, and the system's time picker on it. The colours are those of the Compose theme in PhoneScreen.kt. -->
+<resources>
+    <style name="Sync" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/sync_background</item>
+        <item name="android:colorAccent">@color/sync_accent</item>
+    </style>
+    <color name="sync_background">#F6F4EE</color>
+    <color name="sync_accent">#55704A</color>
+</resources>
