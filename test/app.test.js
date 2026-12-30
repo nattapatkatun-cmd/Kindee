@@ -1451,3 +1451,43 @@ test('water and health days are read in full once a day, then only the last days
   assert.deepStrictEqual(r, { asked: { water: [120, 4], health: [31, 4] }, old: true });
   await page.close();
 });
+
+test('reopening the app costs no AI call and keeps the AI results, even when the goal was set on another device', async () => {
+  const seed = buildSeed(), cloud = seed.gd_goals;
+  delete seed.gd_goals;                       // this device never saved a goal itself
+  const page = await openApp(browser, seed, { settleMs: 500 });
+  const open = () => page.evaluate(async (cloud) => {
+    let ai = 0;
+    window.fetch = (u) => { if (String(u).includes('/gemini')) ai++;
+      return Promise.resolve(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"good":["GOOD' + Date.now() + '"],"watch":[]}' }] } }] }))); };
+    const settle = () => new Promise((r) => setTimeout(r, 500));
+    const lists = { loadMeals: S.meals, loadFavorites: S.favorites, loadBodyComps: safeJSON('gd_body_comp_logs', []), loadWorkouts: FT.workouts,
+      loadWeights: safeJSON('gd_weight', []), loadStrengthLog: getStrengthLog(), loadSleepLog: safeJSON('gd_sleep_log', []) };
+    const settings = { goals: cloud, profile: safeJSON('gd_profile', null), fitnessTarget: safeJSON('gd_ft_target', null) };
+    window.AUTH_USER = { uid: 'u', getIdToken: () => Promise.resolve('t') };
+    window.FB = new Proxy({}, { get: (_, k) => k === 'markMerged' ? undefined : (a, d) => Promise.resolve(
+      k === 'loadSetting' ? (a in settings ? settings[a] : d === undefined ? null : d) : k.startsWith('load') ? (lists[k] || []) : undefined) });
+    window.FB_OK = true;
+    loadRemoteData(); await settle();
+    const onOpen = ai, kept = !!localStorage.getItem('gd_daily_summary');
+    localStorage.setItem('gd_daily_summary', JSON.stringify({ date: localDateStr(), html: 'x' }));
+    // A new weight today clears the caches, but says nothing new about last week.
+    clearGoalDependentCaches(); localStorage.setItem('gd_daily_summary', JSON.stringify({ date: localDateStr(), html: 'x' }));
+    render(); await settle();
+    const afterEdit = ai - onOpen, shown = /GOOD/.test(document.getElementById('weekly-report-body').textContent);
+    return { onOpen, kept, afterEdit, shown };
+  }, cloud);
+  const first = await open();
+  assert.deepStrictEqual([first.onOpen, first.afterEdit, first.shown], [1, 0, true], 'written once');
+  for (let i = 0; i < 2; i++) {
+    await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(500);
+    assert.deepStrictEqual(await open(), { onOpen: 0, kept: true, afterEdit: 0, shown: true });
+  }
+  const refreshed = await page.evaluate(async () => {
+    let ai = 0; const f = window.fetch; window.fetch = (u) => { ai++; return f(u); };
+    document.querySelector('.wk-refresh-btn').click(); await new Promise((r) => setTimeout(r, 300)); return ai;
+  });
+  assert.strictEqual(refreshed, 1, 'the refresh button still asks again');
+  await noErrors(page, 'reopening');
+  await page.close();
+});

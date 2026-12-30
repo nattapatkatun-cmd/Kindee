@@ -3058,6 +3058,10 @@ function loadRemoteData() {
     try { localStorage.setItem('gd_meals', JSON.stringify(S.meals)); } catch(e){ mealsKept = false; }
     // Remote-wins settings keep the local value while an edit to them is still queued.
     if (!hasPendingFBSetting('goals')) S.goals = r[1] || S.goals;
+    // Kept here too: the first paint of the next open reads it. Without this, a device whose goal
+    // was set elsewhere saw "the goal changed" on every open, dropped its AI results and paid for
+    // a new weekly report each time.
+    try { localStorage.setItem('gd_goals', JSON.stringify(S.goals)); } catch(e){}
     if (!hasPendingFBSetting('profile')) S.profile = r[2] || null;
     S.favorites = applyPendingFBQueue('favorite', r[3] || S.favorites).sort(function(a,b){ return b.id - a.id; });
     var fbBodyComps = r[4] || [];
@@ -6283,7 +6287,7 @@ function renderWeeklyReportCard(report, insightHTML) {
   var gen = new Date(report.generatedAt || Date.now());
   var footerHTML = '<div class="wk-footer">' +
     '<div class="wk-meta">สร้างอัตโนมัติ ' + gen.toLocaleDateString('th-TH',{weekday:'short',day:'numeric',month:'short'}) + ' ' + gen.toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}) + ' น.<br>รายงานถัดไป: อาทิตย์หน้า</div>' +
-    '<button class="wk-refresh-btn" type="button" title="สร้างใหม่" onclick="generateWeeklySummary()">↻</button>' +
+    '<button class="wk-refresh-btn" type="button" title="สร้างใหม่" onclick="generateWeeklySummary(true)">↻</button>' +
   '</div>';
 
   var collapsedPref = null; try { collapsedPref = localStorage.getItem('gd_weekly_report_collapsed'); } catch(e){}
@@ -6339,10 +6343,10 @@ function buildWeeklyNarrativePrompt(report) {
   lines.push('"good" = ทำได้ดีขึ้นจากสัปดาห์ก่อน อ้างอิงตัวเลขข้างต้นตรงๆ, "watch" = จุดที่ควรปรับ พร้อมคำแนะนำสั้นๆ ที่ทำได้จริง');
   return lines.join('\n');
 }
-function finishWeeklySummary(report, narrative) {
+function finishWeeklySummary(report, narrative, noAi) {
   _weeklyGenInFlight = false;
   renderWeeklyReportCard(report, weeklyNarrativeHTML(narrative));
-  var stored = { weekEnd: report.weekEnd, report: report, narrative: narrative };
+  var stored = { weekEnd: report.weekEnd, report: report, narrative: narrative, noAi: !!noAi };
   try { localStorage.setItem('gd_weekly_summary', JSON.stringify(stored)); } catch(e){}
   if (window.FB_OK && window.FB && window.FB.saveWeeklySummary) {
     window.FB.saveWeeklySummary(report.weekEnd, stored).catch(function(e){ console.warn('Weekly summary Firebase save failed:', e); });
@@ -6351,17 +6355,21 @@ function finishWeeklySummary(report, narrative) {
 // Kicks off (or re-runs, via the card's refresh button) a Weekly Report for the
 // most recently completed week. Guarded by _weeklyGenInFlight so the repeated
 // render() calls that fire after every save don't queue duplicate AI requests.
-function generateWeeklySummary() {
+// The text is kept with the exact prompt it answers, so a cleared cache (a new weight, a new goal)
+// asks the AI again only when the week's own numbers changed. `force` is the refresh button.
+function generateWeeklySummary(force) {
   if (_weeklyGenInFlight) return;
   var weekEnd = weeklyReportWeekEnd(localDateStr());
   var report = computeWeeklyReport(weekEnd);
   if (!report) return; // nothing logged this week yet — leave whatever is already on screen as-is
+  var prompt = buildWeeklyNarrativePrompt(report), written = safeJSON('gd_weekly_narrative', null);
+  if (!force && written && written.prompt === prompt) { finishWeeklySummary(report, written.narrative); return; }
   renderWeeklyReportCard(report, '<div class="wk-meta" style="text-align:center;padding:6px 0;">กำลังวิเคราะห์...</div>');
-  if (!aiAvailable()) { finishWeeklySummary(report, null); return; }
+  if (!aiAvailable()) { finishWeeklySummary(report, null, true); return; }   // e.g. painted before the login is known
   _weeklyGenInFlight = true;
   var key = S.apiKeys[S.currentKeyIndex] || S.apiKeys[0] || "";
   geminiCall(key, {
-    contents: [{ parts: [{ text: buildWeeklyNarrativePrompt(report) }] }],
+    contents: [{ parts: [{ text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json' }
   }, 90000)
   .then(function(data){
@@ -6369,7 +6377,9 @@ function generateWeeklySummary() {
     var parts = candidates && candidates[0] && candidates[0].content && candidates[0].content.parts;
     var text = geminiResponseText(data);
     var clean = String(text||'').replace(/```json|```/g,'').trim();
-    finishWeeklySummary(report, clean ? JSON.parse(clean) : null);
+    var narrative = clean ? JSON.parse(clean) : null;
+    if (narrative) { try { localStorage.setItem('gd_weekly_narrative', JSON.stringify({ prompt: prompt, narrative: narrative })); } catch(e){} }
+    finishWeeklySummary(report, narrative);
   })
   .catch(function(e){ console.warn('Weekly summary AI failed:', e); finishWeeklySummary(report, null); });
 }
@@ -6382,7 +6392,7 @@ function restoreOrGenerateWeeklySummary() {
   var saved = null; try { saved = JSON.parse(localStorage.getItem('gd_weekly_summary')||'null'); } catch(e){}
   if (saved && saved.report) renderWeeklyReportCard(saved.report, weeklyNarrativeHTML(saved.narrative));
   // v gate: reports stored before WEEKLY_REPORT_VER covered a partial Sunday — rebuild them.
-  if (saved && saved.weekEnd === mostRecent && saved.report && saved.report.v === WEEKLY_REPORT_VER) {
+  if (saved && saved.weekEnd === mostRecent && saved.report && saved.report.v === WEEKLY_REPORT_VER && !(saved.noAi && aiAvailable())) {
     // S.goals starts at a hardcoded default and is only corrected once Firebase's
     // loadRemoteData() resolves (async, after the first render() already ran). If this
     // week's report was generated in that window, the goal it used is stale even though
