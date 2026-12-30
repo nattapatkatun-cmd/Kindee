@@ -28,6 +28,7 @@ class KindeeActivity : LauncherActivity() {
 
     override fun launchTwa() {
         SyncWorker.now(this)
+        WidgetWorker.afterKindee(this)
         super.launchTwa()
     }
 

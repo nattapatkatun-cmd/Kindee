@@ -130,6 +130,13 @@ come from a wearable's night. They differ by several bpm, so baselines and trend
 the same functions as the screen (goal, bedtime), never a second formula. After changing the phone app, raise
 `versionCode` and `versionName` in `android/phone/build.gradle.kts`, or `release.yml` publishes no update.
 
+**The phone's widget never guesses a goal.** It shows one only when `notifyPlan.date` is today, and reads Firestore only
+through `PhoneApp.readToday()`, which does nothing when the reminders have just read the same.
+
+**A nutrition label is copied by the AI and multiplied here.** `scanLabel()` asks only for what is printed; the servings
+eaten are asked of the user, and a missing protein, carb or fat stays empty (never 0), or `reconcileMealMacros()` would
+replace correct calories.
+
 **The watch sends raw sets; this app does the maths.** Sessions arrive in `watchSessions` and are
 imported by `applyWatchSession()` with ids derived from the session id, so importing twice is
 harmless. Call `publishWatchPlan()` after anything that changes the plan or the strength log.

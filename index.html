@@ -278,8 +278,22 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 .food-thumb{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:var(--surface2);}
 .food-thumb img{width:100%;height:100%;object-fit:cover;display:block;}
 .food-thumb-del{position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;border:none;background:rgba(0,0,0,0.6);color:#fff;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;}
-.food-photo-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.food-photo-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
 .food-photo-actions .upload-area{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 8px;}
+.label-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.label-grid label{font-size:12px;color:var(--text2);display:block;margin-bottom:4px;}
+.label-grid .missing{border-color:var(--red);}
+.label-amounts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;}
+.label-amounts .ex-pill{min-height:40px;padding:5px 16px;font-size:13px;}
+.vp-cmp-view{position:relative;width:100%;max-width:420px;aspect-ratio:3/4;margin:10px auto 0;border-radius:14px;overflow:hidden;background:var(--surface3);}
+.vp-cmp-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--surface3);}
+.vp-cmp-line{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 4px rgba(0,0,0,0.5);pointer-events:none;}
+.vp-cmp-line::after{content:'◂ ▸';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:36px;height:36px;border-radius:50%;background:#fff;color:#22221c;font-size:11px;display:flex;align-items:center;justify-content:center;white-space:nowrap;}
+.vp-cmp-view input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y;}
+.vp-cmp-view input:focus-visible+.vp-cmp-line{outline:2px solid var(--accent);}
+.vp-cmp-tag{position:absolute;top:8px;padding:3px 8px;border-radius:8px;background:rgba(0,0,0,0.55);color:#fff;font-size:11px;font-weight:600;pointer-events:none;}
+.vp-cmp-table{display:grid;grid-template-columns:auto 1fr 1fr 1fr;gap:6px 8px;margin-top:10px;font-size:12px;color:var(--text2);}
+.vp-cmp-table b{color:var(--text);}
 .food-cam{display:none;position:fixed;inset:0;background:#000;z-index:1100;flex-direction:column;}
 .food-cam.open{display:flex;}
 .food-cam video{flex:1;width:100%;min-height:0;object-fit:cover;background:#000;}
@@ -1072,7 +1086,13 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
             <div style="font-size:24px;">🖼️</div>
             <div style="font-size:13px;font-weight:600;">เลือกจากเครื่อง</div>
           </div>
+          <div class="upload-area" id="labelScanBtn" onclick="openFoodCamera(true)">
+            <div style="font-size:24px;">🏷️</div>
+            <div style="font-size:13px;font-weight:600;">สแกนฉลาก</div>
+          </div>
         </div>
+        <button class="link-btn" type="button" style="min-height:36px;" onclick="pickLabelFile(false)">เลือกรูปฉลากโภชนาการจากเครื่อง</button>
+        <input type="file" id="labelInput" accept="image/*,.heic,.heif" style="display:none" onchange="handleLabelFile(event)"/>
         <div style="font-size:11px;color:var(--text3);margin-top:8px;line-height:1.5;">ได้สูงสุด 3 รูปต่อมื้อ แนะนำ: มุมบน + มุมเฉียง 45° (เห็นความสูงของอาหาร) + จานเคียง/เครื่องดื่ม · รูปไม่ถูกบันทึกลงเครื่องหรือ cloud</div>
         <input type="file" id="fileInput" accept="image/*,.heic,.heif" multiple style="display:none" onchange="handleFile(event)"/>
         <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="handleFile(event)"/>
@@ -1139,6 +1159,24 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div id="manualCalcHint" style="font-size:11px;color:var(--text3);text-align:right;margin-top:2px;"></div>
       </div>
       <button class="btn-primary" id="manualConfirmBtn" onclick="confirmManual()">✅ ยืนยันโภชนาการ</button>
+    </div>
+    <div class="card" id="labelCard" style="display:none;margin-top:14px;">
+      <div class="card-title">ฉลากโภชนาการ</div>
+      <label class="input-label" for="lb-name">ชื่อสินค้า</label>
+      <input id="lb-name" class="input-field" type="text" placeholder="เช่น นมถั่วเหลือง" oninput="updateLabelResult()"/>
+      <div id="lb-basis" style="font-size:13px;font-weight:600;color:var(--text);margin:12px 0 2px;"></div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:8px;">เทียบกับฉลากจริง แก้ได้ถ้าอ่านผิด</div>
+      <div class="label-grid">
+        <div><label for="lb-calories">แคลอรี่ (kcal)</label><input id="lb-calories" class="input-field" type="number" inputmode="decimal" min="0" step="any" oninput="updateLabelResult()"/></div>
+        <div><label for="lb-protein">โปรตีน (g)</label><input id="lb-protein" class="input-field" type="number" inputmode="decimal" min="0" step="any" oninput="updateLabelResult()"/></div>
+        <div><label for="lb-carbs">คาร์บ (g)</label><input id="lb-carbs" class="input-field" type="number" inputmode="decimal" min="0" step="any" oninput="updateLabelResult()"/></div>
+        <div><label for="lb-fat">ไขมัน (g)</label><input id="lb-fat" class="input-field" type="number" inputmode="decimal" min="0" step="any" oninput="updateLabelResult()"/></div>
+        <div><label for="lb-fiber">ใยอาหาร (g)</label><input id="lb-fiber" class="input-field" type="number" inputmode="decimal" min="0" step="any" oninput="updateLabelResult()"/></div>
+      </div>
+      <div id="lb-missing" style="display:none;font-size:12px;color:var(--red);margin-top:8px;line-height:1.5;"></div>
+      <label id="lb-ask" for="lb-amount" style="display:block;font-size:15px;font-weight:700;margin-top:16px;"></label>
+      <div class="label-amounts" id="lb-amounts"></div>
+      <input id="lb-amount" class="input-field" type="number" inputmode="decimal" min="0" step="any" oninput="updateLabelResult()"/>
     </div>
     <div class="loading" id="loadingDiv">
       <div class="spinner"></div>
@@ -1808,6 +1846,15 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
       <div id="vp-ai-result" style="display:none;margin-top:8px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;font-size:12px;color:var(--text2);line-height:1.6;"></div>
       <button class="btn-primary" style="margin-top:8px;" onclick="saveProgressPhotoLog()">บันทึกรูป</button>
       <div id="vp-summary" style="margin-top:10px;"></div>
+      <details class="fold-inner" id="vp-compare" style="display:none;margin-top:10px;" ontoggle="renderPhotoCompare()">
+        <summary>เทียบก่อน / หลัง</summary>
+        <div class="tab-row" id="vp-cmp-angles" style="margin:8px 0;"></div>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;">
+          <div><label class="input-label" for="vp-cmp-a">ก่อน</label><select class="input-field" id="vp-cmp-a" onchange="drawPhotoCompare()"></select></div>
+          <div><label class="input-label" for="vp-cmp-b">หลัง</label><select class="input-field" id="vp-cmp-b" onchange="drawPhotoCompare()"></select></div>
+        </div>
+        <div id="vp-cmp-body"></div>
+      </details>
     </div>
 
     <!-- Weight Trend Analyzer moved to ฟิตเนส → วิเคราะห์ → น้ำหนัก (alongside the other analysis/trend tools) -->
@@ -3506,6 +3553,7 @@ function switchMode(mode) {
   document.getElementById('modePhotoBtn').classList.toggle('active',mode==='photo');
   document.getElementById('modeTextBtn').classList.toggle('active',mode==='text');
   document.getElementById('modeManualBtn').classList.toggle('active',mode==='manual');
+  closeLabel();
   document.getElementById('resultCard').style.display = 'none';
   document.getElementById('clarifyBox').style.display = 'none';
   document.getElementById('loadingDiv').style.display = 'none';
@@ -3562,11 +3610,13 @@ var _foodCamStream = null;
 // it can neither pop the camera over another page nor leave an orphaned stream (and the
 // camera light) running.
 var _foodCamReq = 0, _foodCamPending = false;
+var _foodCamLabel = false; // the open camera is for a nutrition label: one shot, sharper
 
 function addFoodPhoto(dataUrl) {
   if (curImgs.length >= FOOD_PHOTO_MAX) return false;
   curImgs.push(dataUrl.split(',')[1]);
   curResult = null;
+  closeLabel();
   renderFoodPhotos();
   return true;
 }
@@ -3588,7 +3638,12 @@ function renderFoodPhotos() {
   document.getElementById('resultCard').style.display = 'none';
   document.getElementById('clarifyBox').style.display = 'none';
   var cam = document.getElementById('foodCam');
-  if (cam && cam.classList.contains('open')) {
+  if (cam && cam.classList.contains('open') && _foodCamLabel) {
+    document.getElementById('foodCamCount').textContent = '';
+    document.getElementById('foodCamHint').textContent = 'ให้เห็นตารางโภชนาการทั้งตาราง';
+    document.getElementById('foodCamShutter').disabled = false;
+    document.getElementById('foodCamThumbs').innerHTML = '';
+  } else if (cam && cam.classList.contains('open')) {
     document.getElementById('foodCamCount').textContent = n + '/' + FOOD_PHOTO_MAX;
     document.getElementById('foodCamHint').textContent = FOOD_PHOTO_HINTS[n] || 'ครบแล้ว';
     document.getElementById('foodCamShutter').disabled = n >= FOOD_PHOTO_MAX;
@@ -3598,14 +3653,15 @@ function renderFoodPhotos() {
   }
 }
 
-function openFoodCamera() {
-  if (curImgs.length >= FOOD_PHOTO_MAX) { showToast('ครบ ' + FOOD_PHOTO_MAX + ' รูปแล้ว — ลบรูปก่อนถ่ายใหม่', 'error'); return; }
+function openFoodCamera(forLabel) {
+  if (!forLabel && curImgs.length >= FOOD_PHOTO_MAX) { showToast('ครบ ' + FOOD_PHOTO_MAX + ' รูปแล้ว — ลบรูปก่อนถ่ายใหม่', 'error'); return; }
   // No getUserMedia (http://, old WebView) → the OS camera via capture=.
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    document.getElementById('cameraInput').click();
+    openSystemCamera(forLabel);
     return;
   }
   if (_foodCamStream || _foodCamPending) return;
+  _foodCamLabel = !!forLabel;
   var req = ++_foodCamReq;
   _foodCamPending = true;
   navigator.mediaDevices.getUserMedia({
@@ -3626,8 +3682,11 @@ function openFoodCamera() {
     _foodCamPending = false;
     var denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
     showToast(denied ? 'ไม่ได้รับสิทธิ์ใช้กล้อง — เปิดกล้องของเครื่องแทน' : 'เปิดกล้องไม่สำเร็จ — เปิดกล้องของเครื่องแทน', 'info');
-    document.getElementById('cameraInput').click();
+    openSystemCamera(forLabel);
   });
+}
+function openSystemCamera(forLabel) {
+  if (forLabel) pickLabelFile(true); else document.getElementById('cameraInput').click();
 }
 function closeFoodCamera() {
   _foodCamReq++;
@@ -3644,11 +3703,16 @@ function closeFoodCamera() {
 function captureFoodFrame() {
   var video = document.getElementById('foodCamVideo');
   if (!_foodCamStream || !video.videoWidth) return;
-  var maxDim = 1024, w = video.videoWidth, h = video.videoHeight;
+  var maxDim = _foodCamLabel ? LABEL_PHOTO_DIM : 1024, w = video.videoWidth, h = video.videoHeight;
   var scale = Math.min(1, maxDim / Math.max(w, h));
   var canvas = document.createElement('canvas');
   canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
   canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  if (_foodCamLabel) {
+    closeFoodCamera();
+    scanLabel(canvas.toDataURL('image/jpeg', 0.85));
+    return;
+  }
   addFoodPhoto(canvas.toDataURL('image/jpeg', 0.8));
   if (curImgs.length >= FOOD_PHOTO_MAX) closeFoodCamera();
 }
@@ -3740,6 +3804,7 @@ function analyzePhoto(extra) {
   var key = S.apiKeys[S.currentKeyIndex] || S.apiKeys[0] || "";
   if(!aiAvailable()){showToast('ฟีเจอร์ AI ยังไม่พร้อม — กรุณา login ก่อน','error');return;}
   if(!curImgs.length){showToast('กรุณาถ่ายหรือเลือกรูปก่อน','error');return;}
+  closeLabel();
   document.getElementById('analyzeBtn').disabled = true;
   document.getElementById('loadingDiv').style.display = 'block';
   document.getElementById('resultCard').style.display = 'none';
@@ -3827,6 +3892,155 @@ function analyzeText(extra) {
     document.getElementById('analyzeTextBtn').disabled = false;
     showToast('เกิดข้อผิดพลาด: '+e.message,'error');
   });
+}
+
+// ─── Nutrition label ─────────────────────────────────────────────
+// The AI only copies what is printed. How much was eaten is asked, and the multiplying is done here.
+var LABEL_PHOTO_DIM = 1600; // small print: the 1024 of a food photo is too coarse
+var _label = null;          // { basis, servingText, servingAmount, unit, perPack, sodium }
+var _labelReading = false;
+var _labelReq = 0;          // a reading that arrives after the user moved on is dropped
+
+function closeLabel() {
+  _labelReq++;
+  _label = null;
+  if (_labelReading) document.getElementById('loadingDiv').style.display = 'none';
+  _labelReading = false;
+  document.getElementById('labelCard').style.display = 'none';
+}
+function pickLabelFile(camera) {
+  var input = document.getElementById('labelInput');
+  if (camera) input.setAttribute('capture', 'environment'); else input.removeAttribute('capture');
+  input.click();
+}
+function handleLabelFile(e) {
+  var file = (e.target.files || [])[0];
+  e.target.value = '';
+  if (!file) return;
+  convertHeicIfNeeded(file, function(converted, err){
+    if (err || !converted) { showToast('แปลงไฟล์ HEIC ไม่สำเร็จ กรุณาลองใหม่หรือใช้รูปแบบ JPEG/PNG', 'error'); return; }
+    var reader = new FileReader();
+    reader.onload = function(ev){ compressPhoto(ev.target.result, LABEL_PHOTO_DIM, 0.85, scanLabel); };
+    reader.readAsDataURL(converted);
+  });
+}
+function scanLabel(dataUrl) {
+  if (!aiAvailable()) { showToast('ฟีเจอร์ AI ยังไม่พร้อม — กรุณา login ก่อน','error'); return; }
+  var key = S.apiKeys[S.currentKeyIndex] || S.apiKeys[0] || '';
+  closeLabel();
+  var req = _labelReq;
+  _labelReading = true;
+  curResult = null;
+  document.getElementById('resultCard').style.display = 'none';
+  document.getElementById('clarifyBox').style.display = 'none';
+  document.getElementById('loadingDiv').style.display = 'block';
+  var prompt = 'อ่านฉลากโภชนาการในรูป แล้วคัดลอกตัวเลขตามที่พิมพ์ไว้ ห้ามคำนวณ ห้ามประเมินเอง ค่าที่ไม่มีบนฉลากหรืออ่านไม่ออกให้ใส่ null\n' +
+    'ตอบด้วย JSON เท่านั้น: {"found":true,"foodName":"","basis":"serving|100|pack","servingText":"","servingAmount":null,"unit":"g|ml","servingsPerPack":null,"calories":null,"protein":null,"carbs":null,"fat":null,"fiber":null,"sodium":null}\n' +
+    'found: false ถ้าในรูปไม่มีฉลากโภชนาการ\n' +
+    'foodName: ชื่อสินค้าและยี่ห้อ ถ้าไม่เห็นให้เว้นว่าง\n' +
+    'basis: ตัวเลขที่คัดลอกเป็นของอะไร — serving = ต่อหนึ่งหน่วยบริโภค, 100 = ต่อ 100 g หรือ 100 ml, pack = ต่อทั้งบรรจุภัณฑ์; ถ้ามีหลายคอลัมน์ให้คัดลอกคอลัมน์ต่อหนึ่งหน่วยบริโภคเท่านั้น ห้ามปนคอลัมน์\n' +
+    'servingText: หนึ่งหน่วยบริโภคตามที่พิมพ์ เช่น "1 ซอง (30 กรัม)"; servingAmount: จำนวนกรัมหรือมิลลิลิตรของหนึ่งหน่วยบริโภค\n' +
+    'servingsPerPack: จำนวนหน่วยบริโภคต่อบรรจุภัณฑ์\n' +
+    'calories เป็น kcal (ไม่ใช่ kJ และไม่ใช่พลังงานจากไขมัน), protein/carbs/fat/fiber เป็นกรัม (ไม่ใช่ % ต่อวัน; carbs คือคาร์โบไฮเดรตทั้งหมด ไม่ใช่น้ำตาล; fat คือไขมันทั้งหมด), sodium เป็นมิลลิกรัม';
+  geminiCall(key, {
+    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: dataUrl.split(',')[1] } }] }],
+    generationConfig: { responseMimeType: 'application/json' }
+  }, 90000, function(msg){ showToast(msg, 'info'); }).then(function(data){
+    if (req !== _labelReq) return;
+    _labelReading = false;
+    var text = geminiResponseText(data);
+    if (!text) throw new Error('AI ไม่ส่งผลลัพธ์กลับมา');
+    document.getElementById('loadingDiv').style.display = 'none';
+    var r = JSON.parse(text.replace(/```json|```/g, '').trim());
+    if (!r || r.found === false) { showToast('ไม่พบฉลากโภชนาการในรูป — ถ่ายให้เห็นทั้งตาราง', 'error'); return; }
+    showLabel(r);
+  }).catch(function(e){
+    if (req !== _labelReq) return;
+    _labelReading = false;
+    document.getElementById('loadingDiv').style.display = 'none';
+    showToast('อ่านฉลากไม่สำเร็จ: ' + e.message, 'error');
+  });
+}
+/** A number from the label or from a field, or null: an empty field is unknown, never 0. */
+function labelNum(v) {
+  if (v === null || v === undefined || String(v).trim() === '') return null;
+  var n = parseFloat(String(v).replace(/,/g, ''));
+  return isFinite(n) && n >= 0 ? n : null;
+}
+function showLabel(r) {
+  var basis = ['serving', '100', 'pack'].indexOf(String(r.basis)) >= 0 ? String(r.basis) : 'serving';
+  _label = {
+    basis: basis, unit: r.unit === 'ml' ? 'ml' : 'g', servingText: String(r.servingText || '').trim(),
+    servingAmount: labelNum(r.servingAmount) || null, perPack: labelNum(r.servingsPerPack) || null, sodium: labelNum(r.sodium)
+  };
+  document.getElementById('lb-name').value = r.foodName || '';
+  ['calories', 'protein', 'carbs', 'fat', 'fiber'].forEach(function(k){
+    var n = labelNum(r[k]);
+    document.getElementById('lb-' + k).value = n === null ? '' : n;
+  });
+  document.getElementById('lb-basis').textContent =
+    basis === '100' ? 'ค่าต่อ 100 ' + _label.unit :
+    basis === 'pack' ? 'ค่าต่อทั้งบรรจุภัณฑ์' :
+    'ค่าต่อ 1 หน่วยบริโภค' + (_label.servingText ? ' = ' + _label.servingText : '');
+  document.getElementById('lb-ask').textContent =
+    basis === '100' ? 'กินไปกี่ ' + _label.unit + '?' : basis === 'pack' ? 'กินไปกี่บรรจุภัณฑ์?' : 'กินไปกี่หน่วยบริโภค?';
+  var choices = basis === '100'
+    ? (_label.servingAmount ? [[_label.servingAmount, '1 หน่วยบริโภค (' + _label.servingAmount + ' ' + _label.unit + ')']] : []).concat(
+        _label.servingAmount && _label.perPack && _label.perPack !== 1 ? [[Math.round(_label.servingAmount * _label.perPack), 'ทั้งบรรจุภัณฑ์ (' + Math.round(_label.servingAmount * _label.perPack) + ' ' + _label.unit + ')']] : [])
+    : [[0.5, 'ครึ่ง'], [1, '1'], [2, '2']].concat(
+        basis === 'serving' && _label.perPack && [0.5, 1, 2].indexOf(_label.perPack) < 0 ? [[_label.perPack, 'ทั้งบรรจุภัณฑ์ (' + _label.perPack + ')']] : []);
+  document.getElementById('lb-amounts').innerHTML = choices.map(function(c){
+    return '<button type="button" class="ex-pill" data-amount="' + c[0] + '" onclick="pickLabelAmount(' + c[0] + ')">' + escapeHTML(c[1]) + '</button>';
+  }).join('');
+  var amount = document.getElementById('lb-amount');
+  amount.value = ''; // asked, never assumed
+  amount.placeholder = basis === '100' ? 'หรือพิมพ์จำนวน ' + _label.unit : 'หรือพิมพ์จำนวน เช่น 1.5';
+  document.getElementById('labelCard').style.display = 'block';
+  updateLabelResult();
+  document.getElementById('labelCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function pickLabelAmount(n) {
+  document.getElementById('lb-amount').value = n;
+  updateLabelResult();
+  document.getElementById('resultCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+/** The meal for `amount` of what the label describes; null while something needed is unknown. */
+function mealFromLabel(label, per, amount) {
+  if (!label || !(amount > 0) || ['protein', 'carbs', 'fat'].some(function(k){ return per[k] === null; })) return null;
+  var times = label.basis === '100' ? amount / 100 : amount;
+  var part = function(v){ return v === null ? 0 : Math.round(v * times * 100) / 100; };
+  var weight = label.basis === 'serving' && label.servingAmount ? Math.round(label.servingAmount * amount * 10) / 10 + ' ' + label.unit : '';
+  var sodium = label.sodium === null ? null : Math.round(label.sodium * times);
+  var carbs = part(per.carbs);
+  return {
+    foodName: per.name || 'อาหารจากฉลาก',
+    description: (label.basis === '100' ? amount + ' ' + label.unit : amount + (label.basis === 'pack' ? ' บรรจุภัณฑ์' : ' หน่วยบริโภค') + (weight ? ' (' + weight + ')' : '')) +
+      ' · จากฉลากโภชนาการ' + (sodium === null ? '' : ' · โซเดียม ' + sodium + ' mg'),
+    calories: part(per.calories), protein: part(per.protein), carbs: carbs, fat: part(per.fat), fiber: part(per.fiber),
+    // One meal's share of the 2,000 mg a day the WHO advises at most.
+    sodiumFlag: sodium === null ? 'medium' : sodium >= 600 ? 'high' : sodium >= 200 ? 'medium' : 'low',
+    carbLoadFlag: carbs >= 75 ? 'high' : carbs >= 20 ? 'normal' : 'low',
+    mealContext: 'other', analysisConfidence: 95, disclaimer: '', items: []
+  };
+}
+function updateLabelResult() {
+  if (!_label) return;
+  var per = { name: document.getElementById('lb-name').value.trim() };
+  ['calories', 'protein', 'carbs', 'fat', 'fiber'].forEach(function(k){ per[k] = labelNum(document.getElementById('lb-' + k).value); });
+  var names = { protein: 'โปรตีน', carbs: 'คาร์บ', fat: 'ไขมัน' };
+  var missing = Object.keys(names).filter(function(k){
+    document.getElementById('lb-' + k).classList.toggle('missing', per[k] === null);
+    return per[k] === null;
+  });
+  var note = document.getElementById('lb-missing');
+  note.style.display = missing.length ? 'block' : 'none';
+  note.textContent = missing.length ? 'ไม่เห็นค่า' + missing.map(function(k){ return names[k]; }).join(' ') + 'ในรูป กรอกจากฉลาก หรือสแกนใหม่ให้เห็นทั้งตาราง (ฉลากหน้าซองมักมีไม่ครบ)' : '';
+  var amount = labelNum(document.getElementById('lb-amount').value);
+  document.querySelectorAll('#lb-amounts .ex-pill').forEach(function(b){ b.classList.toggle('active', parseFloat(b.dataset.amount) === amount); });
+  var meal = mealFromLabel(_label, per, amount);
+  if (meal) { showResult(meal); return; }
+  curResult = null;
+  document.getElementById('resultCard').style.display = 'none';
 }
 
 // Answers given to the AI's clarifying questions, kept across rounds: if it asks again, the
@@ -4044,6 +4258,7 @@ function saveMeal() {
 function resetAnalyze() {
   closeFoodCamera();
   curImgs=[]; curResult=null;
+  closeLabel();
   renderFoodPhotos();
   document.getElementById('resultCard').style.display = 'none';
   document.getElementById('clarifyBox').style.display = 'none';
@@ -4475,6 +4690,7 @@ function generateMorningRecovery() {
       (gradualBed.outlier ? ' (หลุดจากเวลาปกติ ~'+gradualBed.typicalHHMM+' — คืนนี้ระบบแนะนำให้กลับมาเวลาปกติเลย ไม่ไต่จากเวลาที่หลุด)' : '')+
       (gradualBed.debtHeld ? ' | มี Sleep Debt สะสม ระบบจึงไม่เลื่อนเวลานอนแนะนำให้ดึกลง' : '')+
       ' | เวลานอนแนะนำคืนนี้ (คำนวณโดยแอป): '+gradualBed.hhmm+
+      (gradualBed.short ? ' — ยังได้เวลาบนเตียงแค่ '+hoursMinutes(gradualBed.roomMin/60)+' เพราะค่อย ๆ ขยับคืนละ '+BEDTIME_SHIFT_CAP_MIN+' นาที ห้ามบอกว่าคืนนี้จะได้นอนครบตามที่ต้องการ' : '')+
       ' | '+describeWakeAnchor(gradualBed)+
       (oppPrompt && oppPrompt.bufferMin > 0
         ? ' | เวลาบนเตียงเป้าหมาย '+oppPrompt.hours+' ชม. เพื่อให้หลับจริง '+oppPrompt.need+' ชม. (เผื่อ onset latency/ตื่นกลางดึก '+oppPrompt.bufferMin+' นาที ที่ประสิทธิภาพการนอน '+oppPrompt.effPct+'%) — อย่าสับสนกับตัวเลข need ด้านล่าง'
@@ -12945,7 +13161,96 @@ function saveProgressPhotoLog(){
     finalizeSave(Object.assign({}, meta, { imageB64: b64 }));
   }
 }
+// ─── Before / after ──────────────────────────────────────────────
+var PHOTO_ANGLES = { front: 'ด้านหน้า', side: 'ด้านข้าง', back: 'ด้านหลัง' };
+var _cmpAngle = null;
+
+/** Photos per angle, oldest first, for the angles that have two to compare. */
+function comparablePhotos(photos) {
+  var by = {};
+  photos.forEach(function(p){ if (p && p.date && (p.imageUrl || p.imageB64)) (by[p.angle] = by[p.angle] || []).push(p); });
+  return Object.keys(PHOTO_ANGLES).filter(function(a){ return (by[a] || []).length >= 2; }).map(function(a){
+    return { angle: a, photos: by[a].sort(function(x, y){ return (x.date + String(x.id)).localeCompare(y.date + String(y.id)); }) };
+  });
+}
+/** The reading of that day, or the nearest within a week: `rows` in order, the last of a day wins. */
+function nearestReading(rows, date, get) {
+  var best = null, gap = 8;
+  rows.forEach(function(r){
+    var v = parseFloat(get(r));
+    if (!r.date || !(v > 0)) return;
+    var d = Math.abs(Math.round((new Date(r.date + 'T12:00:00') - new Date(date + 'T12:00:00')) / 86400000));
+    if (d < gap || (d === gap && best && best.date === r.date)) { best = { value: v, date: r.date, source: r.source || null }; gap = d; }
+  });
+  return best;
+}
+/** Weight, body fat and waist on both days. */
+function photoDayStats(date, weights, bodyComps) {
+  return {
+    weight: nearestReading(weights, date, function(r){ return r.weight; }),
+    // Professional and home devices differ by several points, so the former is used where there is one.
+    bf: nearestReading(bodyComps.filter(function(r){ return r.source === 'inbody'; }), date, function(r){ return r.bf; }) ||
+      nearestReading(bodyComps, date, function(r){ return r.bf; }),
+    waist: nearestReading(weights, date, function(r){ return r.waist; })
+  };
+}
+function renderPhotoCompare() {
+  var box = document.getElementById('vp-compare'); if (!box) return;
+  var sets = comparablePhotos(getProgressPhotos());
+  box.style.display = sets.length ? 'block' : 'none';
+  // Nothing is downloaded until it is opened.
+  if (!sets.length || !box.open) { document.getElementById('vp-cmp-body').innerHTML = ''; return; }
+  var set = sets.find(function(x){ return x.angle === _cmpAngle; }) || sets[0];
+  _cmpAngle = set.angle;
+  document.getElementById('vp-cmp-angles').innerHTML = sets.map(function(x){
+    return '<button type="button" class="tab-pill' + (x === set ? ' active' : '') + '" onclick="_cmpAngle=\'' + x.angle + '\';renderPhotoCompare()">' + PHOTO_ANGLES[x.angle] + '</button>';
+  }).join('');
+  var options = set.photos.map(function(p){
+    var twice = set.photos.filter(function(o){ return o.date === p.date; }).length > 1;
+    return '<option value="' + escapeAttr(p.id) + '">' + escapeHTML(p.date + (twice && p.time ? ' ' + p.time : '')) + '</option>';
+  }).join('');
+  var a = document.getElementById('vp-cmp-a'), b = document.getElementById('vp-cmp-b');
+  a.innerHTML = options; b.innerHTML = options;
+  a.selectedIndex = 0; b.selectedIndex = set.photos.length - 1;
+  drawPhotoCompare();
+}
+function drawPhotoCompare() {
+  var photos = getProgressPhotos();
+  var pick = function(id){ var v = document.getElementById(id).value; return photos.find(function(p){ return String(p.id) === v; }); };
+  var a = pick('vp-cmp-a'), b = pick('vp-cmp-b'), body = document.getElementById('vp-cmp-body');
+  if (!a || !b) { body.innerHTML = ''; return; }
+  var src = function(p){ return p.imageUrl ? escapeAttr(p.imageUrl) : 'data:image/jpeg;base64,' + escapeAttr(p.imageB64); };
+  var weights = (typeof WT !== 'undefined' && WT.log && WT.log.length) ? WT.log : safeJSON('gd_weight', []);
+  var comps = getBodyCompLogs();
+  var A = photoDayStats(a.date, weights, comps), B = photoDayStats(b.date, weights, comps);
+  var cell = function(x, on, unit){
+    if (!x) return '<span>—</span>';
+    return '<span><b>' + x.value + '</b> ' + unit + (x.date === on ? '' : '<br><span style="font-size:11px;color:var(--text3);">วัด ' + escapeHTML(x.date.slice(5).split('-').reverse().map(Number).join('/')) + '</span>') + '</span>';
+  };
+  var row = function(name, k, unit){
+    var x = A[k], y = B[k], d = x && y ? Math.round((y.value - x.value) * 10) / 10 : null;
+    return '<span>' + name + '</span>' + cell(x, a.date, unit) + cell(y, b.date, unit) + '<span>' + (d === null ? '' : (d > 0 ? '+' : '') + d) + '</span>';
+  };
+  var mixed = A.bf && B.bf && A.bf.source !== B.bf.source;
+  body.innerHTML =
+    '<div class="vp-cmp-view"><img alt="หลัง ' + escapeAttr(b.date) + '" src="' + src(b) + '" onerror="photoCompareFailed()"/>' +
+    '<img id="vp-cmp-before" alt="ก่อน ' + escapeAttr(a.date) + '" src="' + src(a) + '" onerror="photoCompareFailed()"/>' +
+    '<span class="vp-cmp-tag" style="left:8px;">ก่อน</span><span class="vp-cmp-tag" style="right:8px;">หลัง</span>' +
+    '<input type="range" min="0" max="100" value="50" aria-label="เลื่อนเทียบก่อนและหลัง" oninput="slidePhotoCompare(this.value)"/><div class="vp-cmp-line" id="vp-cmp-line"></div></div>' +
+    '<div id="vp-cmp-failed" style="display:none;font-size:12px;color:var(--text3);text-align:center;margin-top:6px;">โหลดรูปไม่ได้ เช็กอินเทอร์เน็ต</div>' +
+    '<div class="vp-cmp-table"><span></span><span>ก่อน</span><span>หลัง</span><span>ต่าง</span>' +
+    row('น้ำหนัก', 'weight', 'กก.') + row('ไขมัน', 'bf', '%') + row('รอบเอว', 'waist', 'ซม.') + '</div>' +
+    (mixed ? '<div style="font-size:11px;color:var(--text3);margin-top:6px;">%ไขมันสองวันนี้วัดจากคนละเครื่อง เทียบกันตรง ๆ ไม่ได้</div>' : '');
+  slidePhotoCompare(50);
+}
+function slidePhotoCompare(v) {
+  document.getElementById('vp-cmp-before').style.clipPath = 'inset(0 ' + (100 - v) + '% 0 0)';
+  document.getElementById('vp-cmp-line').style.left = v + '%';
+}
+function photoCompareFailed() { document.getElementById('vp-cmp-failed').style.display = 'block'; }
+
 function renderProgressPhotoSummary(){
+  renderPhotoCompare();
   var el=document.getElementById('vp-summary'); if(!el) return;
   var logs=getProgressPhotos();
   if(!logs.length){ el.innerHTML='<div style="font-size:12px;color:var(--text3);padding:10px;background:var(--surface2);border-radius:12px;">ยังไม่มีรูป progress — แนะนำถ่าย weekly front/side/back ในแสงเดิม</div>'; return; }
@@ -14188,7 +14493,10 @@ function normalizeRecoveryResult(r, sd) {
     bedNotes.push(describeWakeAnchor(gradualBed));
     // The window is wider than the sleep NEED on purpose (onset latency + normal awakenings).
     // Say so, or "ต้องการ 7.2 ชม." next to an 8-hour window reads as two different targets.
-    if (oppInfo && oppInfo.bufferMin > 0) {
+    if (gradualBed.short && oppInfo) {
+      bedNotes.push('ถ้าตื่นเวลานั้น คืนนี้จะอยู่บนเตียงได้ ' + hoursMinutes(gradualBed.roomMin / 60) + ' หลับจริงราว ' +
+        expectedSleepText(gradualBed, oppInfo) + ' ยังไม่ถึง ' + oppInfo.need + ' ชม. ที่ต้องการ ถ้าง่วงก่อนเข้านอนได้เลย ไม่ต้องรอ');
+    } else if (oppInfo && oppInfo.bufferMin > 0) {
       bedNotes.push('กันเวลาบนเตียง ' + oppInfo.hours + ' ชม. เพื่อให้ได้หลับจริง ' + oppInfo.need +
         ' ชม. (เผื่อ ' + oppInfo.bufferMin + ' นาที — ประสิทธิภาพการนอน' +
         (oppInfo.measured ? 'ของคุณ ' : 'ตั้งต้น ') + oppInfo.effPct + '%)');
@@ -14199,12 +14507,15 @@ function normalizeRecoveryResult(r, sd) {
     // The step is measured from the anchor, which on an outlier or bucket-change night is
     // the habitual time rather than last night's bedtime — naming the wrong one here is
     // what made the old note read as a contradiction of the row above it.
-    if (gradualBed.shifted) bedNotes.push('ขยับจาก' + (gradualBed.anchorIsTypical ? 'เวลานอนประจำ ' : 'เมื่อคืน ') + gradualBed.anchorHHMM + ' ทีละ ' + BEDTIME_SHIFT_CAP_MIN + ' นาที — เป้าหมายสุดท้าย ' + gradualBed.desiredHHMM + ', ค่อย ๆ ปรับเพื่อไม่ให้ผิดจังหวะนาฬิกาชีวภาพ');
+    if (gradualBed.short && gradualBed.nightsToGoal) bedNotes.push('เริ่มจาก' + (gradualBed.anchorIsTypical ? 'เวลานอนประจำ ' : 'เมื่อคืน ') + gradualBed.anchorHHMM +
+      ' ขยับเร็วขึ้นคืนละ ' + BEDTIME_SHIFT_CAP_MIN + ' นาที อีกราว ' + gradualBed.nightsToGoal + ' คืนจะถึง ' + gradualBed.desiredHHMM + ' ซึ่งได้หลับครบ' +
+      (gradualBed.repayMin ? ' พร้อมเวลาใช้หนี้การนอนอีก ' + gradualBed.repayMin + ' นาที' : ''));
+    else if (gradualBed.shifted) bedNotes.push('ขยับจาก' + (gradualBed.anchorIsTypical ? 'เวลานอนประจำ ' : 'เมื่อคืน ') + gradualBed.anchorHHMM + ' ทีละ ' + BEDTIME_SHIFT_CAP_MIN + ' นาที — เป้าหมายสุดท้าย ' + gradualBed.desiredHHMM + ', ค่อย ๆ ปรับเพื่อไม่ให้ผิดจังหวะนาฬิกาชีวภาพ');
     r.sleep_actions.target_bedtime = gradualBed.hhmm + (bedNotes.length ? ' (' + bedNotes.join('; ') + ')' : '');
   }
   var sdDebtForActions = (typeof computeSleepDebt === 'function') ? computeSleepDebt(sdRef.date) : null;
-  r.sleep_actions.debt_plan = (typeof buildDebtPlanText === 'function') ? buildDebtPlanText(sdDebtForActions) : null;
-  r.sleep_actions.weak_pillar = (typeof buildWeakPillarAction === 'function') ? buildWeakPillarAction(calc.pillars, sdRef) : null;
+  r.sleep_actions.debt_plan = (typeof buildDebtPlanText === 'function') ? buildDebtPlanText(sdDebtForActions, gradualBed) : null;
+  r.sleep_actions.weak_pillar = (typeof buildWeakPillarAction === 'function') ? buildWeakPillarAction(calc.pillars, sdRef, gradualBed, oppInfo) : null;
   r.sleep_actions.behavior_tip = (typeof buildBehaviorSleepTip === 'function') ? buildBehaviorSleepTip() : null;
   // Old AI-filled generic fields — same tip every day, no data behind them.
   // Delete so cached entries stop rendering them too.
@@ -14902,7 +15213,17 @@ function computeGradualBedtimeTarget(wakeTime, forDate, goalHours, lastBedtime) 
     wakeAnchorCapped: wakeAnchor ? wakeAnchor.capped : false,
     wakeFallbackHHMM: wakeAnchor ? null : fmt(_timeToMin(wakeTime, false))
   };
-  function result(o) { for (var k in anchorMeta) o[k] = anchorMeta[k]; return o; }
+  // What the target really allows. While the bedtime is still being moved 20 minutes a night it
+  // can be hours short of the need, and the advice must not promise otherwise.
+  function result(o) {
+    for (var k in anchorMeta) o[k] = anchorMeta[k];
+    o.roomMin = ((Math.round(anchorWakeMin) - _timeToMin(o.hhmm, false)) % 1440 + 1440) % 1440;
+    o.short = o.roomMin < goalH * 60 - 10;
+    var toGo = _timeToMin(o.hhmm, true) - _timeToMin(o.desiredHHMM, true);
+    o.nightsToGoal = toGo > 0 ? Math.ceil(toGo / BEDTIME_SHIFT_CAP_MIN) : 0;
+    o.repayMin = repayMin;
+    return o;
+  }
   if (!fromBed) return result({ hhmm: fmt(desiredAnchored), shifted: false, fromBedtime: null, desiredHHMM: fmt(desiredAnchored), outlier: false, typicalHHMM: null, debtHeld: false });
   var lastBedMin = _timeToMin(fromBed, true);
   // Two different buckets, deliberately: last night is aberrant only relative to nights
@@ -15105,22 +15426,31 @@ function computeSleepDebt(forDate) {
 }
 
 // ── Deterministic sleep-action rows ──────────────────────────────
+// How long one would really sleep in the time tonight's target leaves.
+function expectedSleepText(bed, opp) {
+  return hoursMinutes(Math.round(bed.roomMin * opp.effPct / 100 / 5) * 5 / 60);
+}
 // These replace the old AI-free-texted room-temp / environment tips, which
 // repeated the same generic advice every day regardless of the data.
 // Concrete payback plan for the current sleep debt. Debt does not repay 1:1 in
 // one long lie-in — and a weekend binge shifts the circadian phase — so the
 // plan is always "extend nightly sleep, keep the wake time fixed".
-function buildDebtPlanText(debt) {
+function buildDebtPlanText(debt, bed) {
   if (!debt || debt.hours < 2) return null;
   var base = 'สะสม ' + debt.hours + ' ชม. จาก ' + debt.nights + ' คืนล่าสุด — ';
+  // Tonight's target does not even cover the need, so there is nothing yet to repay with.
+  if (bed && bed.short) {
+    return base + 'เวลานอนคืนนี้ยังไม่พอใช้หนี้ ช่วงนี้ให้ขยับเวลาเข้านอนเร็วขึ้นทุกคืนและตื่นเวลาเดิม หนี้จะเริ่มลดเมื่อนอนได้เกิน ' + debt.needHours + ' ชม. งีบสั้น 20-30 นาทีก่อนบ่ายสามช่วยได้ แต่อย่านอนชดเชยยาวช่วงวันหยุด จะทำให้คืนถัดไปหลับยากขึ้น';
+  }
   if (debt.hours >= 6) {
-    return base + 'เข้านอนตามเวลาเป้าหมายด้านบนโดยไม่เลื่อนดึกกว่านั้น และเพิ่มโอกาสนอนอีก 45-60 นาที/คืน ต่อเนื่องอย่างน้อย 1 สัปดาห์ งีบสั้น 20-30 นาทีก่อนบ่ายสามช่วยได้ แต่อย่านอนชดเชยยาวรวดเดียวช่วงวันหยุด — จะเลื่อนนาฬิกาชีวภาพแล้วทำให้คืนถัดไปหลับยากขึ้น';
+    // The target above already contains the extra time (repayMin); it is not to be added again.
+    return base + 'เข้านอนไม่ดึกกว่าเวลาเป้าหมายด้านบน' + (bed && bed.repayMin && !bed.debtHeld ? ' ซึ่งรวมเวลาใช้หนี้คืนละ ' + bed.repayMin + ' นาทีแล้ว' : '') + ' ต่อเนื่องอย่างน้อย 1 สัปดาห์ งีบสั้น 20-30 นาทีก่อนบ่ายสามช่วยได้ แต่อย่านอนชดเชยยาวรวดเดียวช่วงวันหยุด — จะเลื่อนนาฬิกาชีวภาพแล้วทำให้คืนถัดไปหลับยากขึ้น';
   }
   return base + 'เพิ่มเวลานอน 30-45 นาที/คืน ต่อเนื่อง 4-5 คืนก็ล้างส่วนใหญ่ได้ — รักษาเวลาตื่นให้คงที่ระหว่างนี้';
 }
 // One targeted action for the pillar that dragged last night's score the most,
 // quoting the actual measured numbers so the tip changes with the data.
-function buildWeakPillarAction(pillars, sd) {
+function buildWeakPillarAction(pillars, sd, bed, opp) {
   if (!pillars || !sd) return null;
   var list = [
     {k:'duration', v:pillars.duration}, {k:'efficiency', v:pillars.efficiency},
@@ -15140,7 +15470,12 @@ function buildWeakPillarAction(pillars, sd) {
     // Quote the same personalized need as the bedtime target and the debt engine,
     // not a hard-coded 8h that contradicts both.
     var needH = (typeof computeSleepNeedHours === 'function' && sd.date) ? computeSleepNeedHours(sd.date) : SLEEP_NEED_DEFAULT_HOURS;
-    return 'Duration ฉุดคะแนนมากที่สุด (หลับ ' + (sd.displayStr || ((sd.hours || 0) + 'h')) + ') — คืนนี้เข้านอนตามเวลาเป้าหมายด้านบนเพื่อให้ถึง ' + needH + ' ชม.';
+    var slept = 'Duration ฉุดคะแนนมากที่สุด (หลับ ' + (sd.displayStr || ((sd.hours || 0) + 'h')) + ') — ';
+    if (bed && bed.short && opp) {
+      return slept + 'คืนนี้ตามเวลาด้านบนจะหลับได้ราว ' + expectedSleepText(bed, opp) + ' ยังไม่ถึง ' + needH + ' ชม.' +
+        (bed.nightsToGoal ? ' คะแนนส่วนนี้จะค่อย ๆ ดีขึ้นเมื่อเข้านอนเร็วขึ้นทุกคืน' : '');
+    }
+    return slept + 'คืนนี้เข้านอนตามเวลาเป้าหมายด้านบนเพื่อให้ถึง ' + needH + ' ชม.';
   }
   if (w.k === 'efficiency') {
     var eff = (sd.timeInBed && sd.hours && sd.hours <= sd.timeInBed) ? Math.round(sd.hours / sd.timeInBed * 100) : null;

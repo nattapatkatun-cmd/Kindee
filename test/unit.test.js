@@ -590,6 +590,32 @@ test('a weekend night is not crawled back to the weekday schedule 20 minutes at 
   assert.strictEqual(saturday.returnedToSchedule, false);
 });
 
+test('while the bedtime is still far from the goal, the advice does not promise a full night', () => {
+  const ctx = loadSchedule();
+  // A reported case: habit ~01:39 → 06:12 with 14 h of debt. The card said 01:19 "to really sleep 7 h".
+  ctx.DEBT = { hours: 14, nights: 14, needHours: 7 };
+  ctx.LS['gd_sleep_log'] = JSON.stringify(buildSleepLog('2026-12-30', 28, () => ({ bedtime: '01:39', wakeTime: '06:12', hours: 4 })));
+  const g = ctx.computeGradualBedtimeTarget('06:12', '2026-12-30', 7.6, '01:39');
+  assert.deepStrictEqual([g.hhmm, g.desiredHHMM, g.roomMin, g.short, g.nightsToGoal, g.repayMin], ['01:19', '21:51', 293, true, 11, 45]);
+
+  const text = load(['buildDebtPlanText', 'buildWeakPillarAction', 'expectedSleepText', 'hoursMinutes'], {
+    consts: ['SLEEP_NEED_DEFAULT_HOURS'], prelude: 'function computeSleepNeedHours(){ return 7; }' });
+  const opp = { need: 7, hours: 7.6, effPct: 93 };
+  const pillars = { duration: 20, efficiency: 90, stages: 90, physio: 90, consistency: 90 };
+  const weak = text.buildWeakPillarAction(pillars, { date: '2026-12-30', hours: 4 }, g, opp);
+  assert.match(weak, /ยังไม่ถึง 7 ชม\./);
+  assert.doesNotMatch(weak, /เพื่อให้ถึง/);
+  assert.ok(weak.includes(text.hoursMinutes(4.5)), '293 min in bed at 93% is about 4 h 30: ' + weak);
+  assert.doesNotMatch(text.buildDebtPlanText(ctx.DEBT, g), /45/, 'no extra 45 minutes on a night that is short already');
+
+  // Someone whose habit already fits keeps the promise, and is not told to add the same minutes twice.
+  ctx.LS['gd_sleep_log'] = JSON.stringify(buildSleepLog('2026-12-30', 28, () => ({ bedtime: '22:00', wakeTime: '06:12', hours: 6 })));
+  const fits = ctx.computeGradualBedtimeTarget('06:12', '2026-12-30', 7.6, '22:00');
+  assert.deepStrictEqual([fits.hhmm, fits.short], ['21:51', false]);
+  assert.match(text.buildWeakPillarAction(pillars, { date: '2026-12-30', hours: 4 }, fits, opp), /เพื่อให้ถึง 7 ชม\./);
+  assert.match(text.buildDebtPlanText(ctx.DEBT, fits), /รวมเวลาใช้หนี้คืนละ 45 นาทีแล้ว/);
+});
+
 test('the 20-minute phase-shift cap still governs shifts inside one bucket', () => {
   const ctx = loadSchedule();
   // Habit 00:50 → 08:20 every night. Wanting 8h against an 08:20 anchor means a 00:20
@@ -1944,4 +1970,44 @@ test('a day scores 0–3: calories near goal, protein reached, slept or trained'
   assert.strictEqual(s({ cal: 1981, pro: 134 }), 0);
   assert.strictEqual(s({ cal: 1620, pro: 134 }), 1);
   assert.strictEqual(s({ meals: 0, trained: true }), 1);
+});
+
+// ── Nutrition label and before/after photos ───────────────────────────────────
+test('a label becomes a meal by the amount eaten, and never with a value guessed', () => {
+  const { mealFromLabel, labelNum, reconcileMealMacros } = load(['mealFromLabel', 'labelNum', 'reconcileMealMacros']);
+  const per = { name: 'ถั่วอบ', calories: 160, protein: 6, carbs: 12, fat: 10, fiber: 2 };
+  const serving = { basis: 'serving', unit: 'g', servingAmount: 30, sodium: 95 };
+
+  const m = mealFromLabel(serving, per, 2.5);
+  assert.deepStrictEqual([m.calories, m.protein, m.carbs, m.fat, m.fiber], [400, 15, 30, 25, 5]);
+  assert.match(m.description, /2\.5 หน่วยบริโภค \(75 g\).*โซเดียม 238 mg/);
+  assert.strictEqual(m.sodiumFlag, 'medium');
+  assert.strictEqual(reconcileMealMacros(m)._calAdjustedFrom, undefined, '405 from the macros is close enough to 400');
+
+  const by100 = mealFromLabel({ basis: '100', unit: 'ml', servingAmount: 200, sodium: null }, per, 250);
+  assert.deepStrictEqual([by100.calories, by100.protein], [400, 15], 'per 100 ml, 250 ml drunk');
+  assert.match(by100.description, /^250 ml/);
+
+  assert.strictEqual(mealFromLabel(serving, per, null), null, 'the amount is asked for');
+  assert.strictEqual(mealFromLabel(serving, per, 0), null);
+  assert.strictEqual(mealFromLabel(serving, { ...per, protein: null }, 1), null, 'a front label has no protein: fat alone would replace the calories');
+  assert.strictEqual(mealFromLabel(serving, { ...per, fat: 0 }, 1).fat, 0, 'a printed 0 is a value');
+  assert.strictEqual(reconcileMealMacros(mealFromLabel(serving, { ...per, calories: null }, 1)).calories, 162);
+  assert.deepStrictEqual(['', null, '0', '1,200', 'ไม่มี', -1].map(labelNum), [null, null, 0, 1200, null, null]);
+});
+
+test('before/after takes the reading of the day or the nearest within a week, professional body fat first', () => {
+  const { comparablePhotos, photoDayStats } = load(['comparablePhotos', 'photoDayStats', 'nearestReading'], { consts: ['PHOTO_ANGLES'] });
+  const photo = (id, date, angle) => ({ id, date, angle, imageUrl: 'x' });
+  const sets = comparablePhotos([photo(3, '2026-03-01', 'front'), photo(1, '2026-01-01', 'front'), photo(2, '2026-01-01', 'side'), { id: 4, date: '2026-03-01', angle: 'side' }]);
+  assert.strictEqual(JSON.stringify(sets.map((s) => [s.angle, s.photos.map((p) => p.id)])), '[["front",[1,3]]]', 'oldest first; a side photo without its image does not count');
+
+  const weights = [{ date: '2026-01-01', weight: 80, waist: null }, { date: '2026-01-04', weight: 79, waist: 90 }, { date: '2026-01-20', weight: 77 }];
+  const comps = [{ date: '2026-01-01', source: 'eufy', bf: 20 }, { date: '2026-01-05', source: 'inbody', bf: 24 }];
+  const st = photoDayStats('2026-01-01', weights, comps);
+  assert.deepStrictEqual([st.weight.value, st.weight.date], [80, '2026-01-01']);
+  assert.deepStrictEqual([st.waist.value, st.waist.date], [90, '2026-01-04']);
+  assert.deepStrictEqual([st.bf.value, st.bf.source], [24, 'inbody']);
+  assert.strictEqual(photoDayStats('2026-01-13', weights, comps).weight.value, 77, 'a week later');
+  assert.strictEqual(photoDayStats('2026-02-10', weights, comps).weight, null, 'nothing near is shown as nothing');
 });

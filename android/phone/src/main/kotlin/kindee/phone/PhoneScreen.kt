@@ -75,16 +75,16 @@ data class ScreenState(
 
 // Calm Journal, the web app's colours (index.html, data-theme). The ones it has no name for are set
 // too, or Material's purple shows through.
-private val Dark = darkColorScheme(
+internal val Dark = darkColorScheme(
     primary = Color(0xFF8FA87C), onPrimary = Color(0xFF181815),
     background = Color(0xFF181815), onBackground = Color(0xFFEEECE2), surface = Color(0xFF181815), onSurface = Color(0xFFEEECE2),
-    surfaceContainerHighest = Color(0xFF1F1F1B), onSurfaceVariant = Color(0xFFA5A596),
+    surfaceContainerHighest = Color(0xFF1F1F1B), surfaceVariant = Color(0xFF2C2C26), onSurfaceVariant = Color(0xFFA5A596),
     outline = Color(0xFF75756A), outlineVariant = Color(0xFF3A3A33), error = Color(0xFFE09A8D), onError = Color(0xFF181815),
 )
-private val Light = lightColorScheme(
+internal val Light = lightColorScheme(
     primary = Color(0xFF55704A), onPrimary = Color.White,
     background = Color(0xFFF6F4EE), onBackground = Color(0xFF22221C), surface = Color(0xFFFFFDF8), onSurface = Color(0xFF22221C),
-    surfaceContainerHighest = Color(0xFFEFECE1), onSurfaceVariant = Color(0xFF5C5C50),
+    surfaceContainerHighest = Color(0xFFEFECE1), surfaceVariant = Color(0xFFE4E0D2), onSurfaceVariant = Color(0xFF5C5C50),
     outline = Color(0xFF8C8C7C), outlineVariant = Color(0xFFD5D1C2), error = Color(0xFFA1503F), onError = Color.White,
 )
 
@@ -199,7 +199,7 @@ private fun Ready(s: ScreenState, onAllow: () -> Unit, onScale: (String) -> Unit
             Fold("ค่าเหล่านี้มาจากไหน") {
                 if (weight) Muted("น้ำหนัก: ใช้ค่าแรกของวัน" + (r.scale?.let { " จาก ${scaleName(it)}" } ?: "") + " และไม่ทับค่าที่กรอกเอง")
                 if (heart) Muted("การนอน: จากนาฬิกา กินดีใช้เฉพาะคืนที่ Polar ไม่มีข้อมูลและไม่ได้กรอกเอง")
-                if (heart) Muted("ชีพจรขณะพัก: คำนวณจากช่วงที่ตื่นและอยู่นิ่ง ต้องมีข้อมูลการนอนของคืนนั้น และหัวใจตอนตื่นอย่างน้อย 2 ชั่วโมง วันที่ข้อมูลไม่พอจะเว้นว่าง ค่าของวันนี้จะมาพรุ่งนี้")
+                if (heart) Muted("ชีพจรขณะพัก: คำนวณจากช่วงที่ตื่นและอยู่นิ่ง ต้องมีข้อมูลการนอนของคืนนั้น และหัวใจตอนตื่นอย่างน้อย 2 ชั่วโมง วันที่ข้อมูลไม่พอจะเว้นว่าง ค่าของวันนี้จะมาพรุ่งนี้ อาจไม่ตรงกับใน Samsung Health เพราะ Samsung ไม่ส่งค่าของตัวเองให้แอปอื่น")
             }
         }
     }

@@ -35,7 +35,7 @@ One doc per drink. Never store a daily total: two devices would overwrite each o
 { "id": "1798521600000-a1b2c3", "date": "2026-12-29", "ml": 250, "at": 1798521600000, "src": "watch" }
 ```
 
-- `src` is `watch`, `app` (the web app) or `phone` (the buttons on the phone's water reminder).
+- `src` is `watch`, `app` (the web app) or `phone` (the buttons on the phone's water reminder and its widget).
 - `id` is a **string** equal to the doc id. `ml` is a number, 1–5000. `at` is epoch ms.
 - Undo = delete the doc.
 - Today's total = the sum of today's docs + `settings/waterLog` (`v` parsed)`[date]`, which holds
@@ -94,9 +94,13 @@ Any of `weight`, `rhr` and `sleep` may be missing. The web app decides what to u
 Everything else (`meals`, `waterEvents`, `weightLog`, `sleepLog`, `strengthLog`, `watchSessions`, `healthDays`,
 `watchPlan`) the phone reads itself, from the server, just before deciding. When to say what is `core/Reminders.kt`.
 
+The home screen widget shows `cal` and `pro` only when `date` is today, and otherwise what was eaten without a goal.
+It draws the last reading kept on the phone (`core/Glimpse.kt`): the reminders' own, or when that is over 10 minutes
+old at the hourly sync, three settings and the day's meals and drinks (`loadEaten`). Without a widget nothing extra is read.
+
 ## Links from the phone's reminders
 
-Tapping a reminder opens the web app at `https://nattapatkatun-cmd.github.io/Kindee/#go=<page>`. The pages are
+Tapping a reminder or the widget opens the web app at `https://nattapatkatun-cmd.github.io/Kindee/#go=<page>`. The pages are
 `DEEP_LINKS` in `index.html`; which reminder opens which is `Rule.page` in `core/Reminders.kt`. Sample: `links.json`.
 The web app removes the hash once read. It is not in the query, which is Polar's (`?code=…&state=polar-…`).
 
