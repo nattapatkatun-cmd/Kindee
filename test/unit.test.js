@@ -2056,3 +2056,30 @@ test('before/after takes the reading of the day or the nearest within a week, pr
   assert.strictEqual(photoDayStats('2026-01-13', weights, comps).weight.value, 77, 'a week later');
   assert.strictEqual(photoDayStats('2026-02-10', weights, comps).weight, null, 'nothing near is shown as nothing');
 });
+
+test('quick log puts the menus of this time of day first', () => {
+  const { rankQuickLogItems } = load(['rankQuickLogItems', 'mealClockHour', 'quickLogName', 'localDateStr'], { consts: ['QUICKLOG_NEAR_H'] });
+  let id = 0;
+  const meal = (foodName, time, label, extra) => ({ id: ++id, date: '2026-12-20', foodName, time, label, ...extra });
+  const items = ['ปลาเผา', 'โจ๊กหมู', 'นม', 'ของใหม่'].map((foodName) => ({ foodName }));
+  const order = (history, hour) => rankQuickLogItems(items, history, hour).map((r) => r.item.foodName);
+  const history = [
+    meal('โจ๊ก หมู ', '08:10', 'มื้อเช้า'), meal('โจ๊กหมู', '07:30', 'มื้อเช้า'), meal('ปลาเผา', '08:00', 'มื้อเช้า'),
+    meal('ปลาเผา', '19:00', 'มื้อเย็น'), meal('ปลาเผา', '18:30', 'มื้อเย็น'), meal('นม', '01:30', 'ไม่ระบุมื้อ'), meal('นม', '23:30', 'ไม่ระบุมื้อ'),
+  ];
+  assert.deepStrictEqual(order(history, 8), ['โจ๊กหมู', 'ปลาเผา', 'นม', 'ของใหม่'], 'morning');
+  assert.deepStrictEqual(order(history, 19), ['ปลาเผา', 'โจ๊กหมู', 'นม', 'ของใหม่'], 'evening');
+  assert.deepStrictEqual(rankQuickLogItems(items, history, 25).map((r) => r.here), [2, 0, 0, 0], '01:00 belongs with 23:30, not with breakfast');
+  assert.deepStrictEqual(rankQuickLogItems(items, [meal('โจ๊กหมู', '03:30', '')], 4.5).map((r) => r.here), [0, 0, 0, 0], 'the day turns at 04:00');
+  assert.deepStrictEqual(order([], 8), items.map((i) => i.foodName), 'no history: the order it had');
+  assert.deepStrictEqual(json(rankQuickLogItems([], history, 8)), []);
+
+  // As often now: the one eaten more in all, then the later one.
+  assert.deepStrictEqual(order([meal('โจ๊กหมู', '08:00', ''), meal('นม', '08:00', ''), meal('นม', '15:30', '')], 8).slice(0, 2), ['นม', 'โจ๊กหมู']);
+  assert.deepStrictEqual(order([meal('โจ๊กหมู', '08:00', ''), meal('นม', '08:00', '')], 8).slice(0, 2), ['นม', 'โจ๊กหมู']);
+
+  // Yesterday's dinner typed in this morning says nothing about mornings.
+  const late = meal('ปลาเผา', '08:00', 'มื้อเย็น', { id: +new Date('2026-12-21T08:00:00') });
+  assert.strictEqual(rankQuickLogItems(items, [late], 8)[0].here, 0);
+  assert.strictEqual(rankQuickLogItems(items, [late], 19)[0].here, 1);
+});

@@ -1815,3 +1815,38 @@ test('a Polar session logged as the wrong activity can be corrected, and a sync 
   await noErrors(page, 'editing a workout');
   await page.close();
 });
+
+test('quick log lists the menus of this time of day first, and one tap still logs', async () => {
+  const seed = buildSeed(), meals = [];
+  const add = (back, foodName, time, label) => meals.push({ id: 7000 + meals.length, date: dateBack(back), time, label, foodName, calories: 400, protein: 30, carbs: 40, fat: 13 });
+  [12, 11, 10].forEach((d) => add(d, 'โจ๊กหมู', '08:00', 'มื้อเช้า'));
+  [6, 5].forEach((d) => add(d, 'ปลาเผา', '19:00', 'มื้อเย็น'));
+  for (let i = 0; i < 9; i++) add(1, 'เมนู ' + i, '13:00', 'มื้อกลางวัน');
+  const fav = (id, foodName) => ({ id, foodName, calories: 400, protein: 30, carbs: 40, fat: 13, items: [] });
+  const page = await openApp(browser, Object.assign(seed, { gd_meals: meals, gd_favorites: [fav(1, 'ไข่ต้ม'), fav(2, 'ปลาเผา')] }));
+  await page.setViewportSize({ width: 360, height: 780 });
+  const r = await page.evaluate(() => {
+    const names = (id) => [...document.querySelectorAll('#' + id + ' .meal-item')].map((e) =>
+      e.querySelector('.meal-name').textContent + (e.querySelector('.quicklog-often') ? '*' : ''));
+    const at = (h) => { window.dayHour = () => h; openQuickLogSheet(); return { fav: names('quicklog-fav-list'), recent: names('quicklog-recent-list') }; };
+    const out = { key: S.favorites.length, night: at(25), morning: at(8), evening: at(19) };
+    const box = document.getElementById('quicklog-sheet');
+    out.fits = box.scrollWidth <= box.clientWidth;
+    const n = S.meals.length;
+    document.querySelector('#quicklog-fav-list .meal-item').click();
+    out.asked = document.getElementById('favUseName').textContent;
+    confirmUseFavorite();
+    out.logged = [S.meals.length - n, S.meals[S.meals.length - 1].foodName];
+    return out;
+  });
+  assert.strictEqual(r.key, 2);
+  const last8 = [8, 7, 6, 5, 4, 3, 2, 1].map((i) => 'เมนู ' + i);
+  assert.deepStrictEqual(r.night, { fav: ['ไข่ต้ม', 'ปลาเผา'], recent: last8 }, 'nothing usual at this hour: as before');
+  assert.deepStrictEqual(r.morning, { fav: ['ไข่ต้ม', 'ปลาเผา'], recent: ['โจ๊กหมู*', ...last8] }, 'found further back than the last eight');
+  assert.deepStrictEqual(r.evening, { fav: ['ปลาเผา*', 'ไข่ต้ม'], recent: ['ปลาเผา', ...last8] }, 'marked once');
+  assert.ok(r.fits);
+  assert.deepStrictEqual(r.asked, 'ปลาเผา');
+  assert.deepStrictEqual(r.logged, [1, 'ปลาเผา']);
+  await noErrors(page, 'quick log by time of day');
+  await page.close();
+});

@@ -265,6 +265,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 
 /* ── Label chips & Mode buttons ── */
 .label-row{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px;}
+.quicklog-often{display:inline-block;font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-dim);border-radius:6px;padding:1px 7px;margin:2px 0 1px;}
 .label-btn{padding:6px 13px;border-radius:20px;border:1px solid var(--border-md);background:var(--surface2);color:var(--text2);font-family:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:all 0.18s;}
 .label-btn.active{background:var(--accent);border-color:var(--accent);color:white;font-weight:700;}
 .mode-btn{flex:1;padding:10px 8px;background:var(--surface2);border:1px solid var(--border-md);border-radius:var(--radius-input);color:var(--text2);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:all 0.2s;}
@@ -7337,9 +7338,39 @@ function getRecentDistinctMeals(limit) {
   }
   return out;
 }
-function _quickLogRowHTML(name, kcal, pro, crb, fat, onclickExpr, fib) {
+// Menus usually eaten around this time first, the rest in the order they came: nothing is dropped.
+// nowHour is an hour of the app's day (dayHour), so 01:00 is 25 and stays next to 23:00.
+var QUICKLOG_NEAR_H = 2.5, QUICKLOG_DAYS = 30, QUICKLOG_OFTEN = 2, QUICKLOG_BADGES = 3;
+function quickLogName(name) { return String(name || '').normalize('NFC').toLowerCase().replace(/\s+/g, ''); }
+function mealClockHour(m) {
+  // Logged for another day: the time is when it was typed, not when it was eaten.
+  if (+m.id > 1e12 && localDateStr(new Date(+m.id)) !== m.date) return null;
+  var t = /(\d{1,2})[:.](\d{2})/.exec(m.time || '');
+  if (!t) return null;
+  return (+t[1] < 4 ? +t[1] + 24 : +t[1]) + t[2] / 60;
+}
+function rankQuickLogItems(items, mealHistory, nowHour) {
+  var slot = nowHour < 11 ? 'มื้อเช้า' : nowHour < 15 ? 'มื้อกลางวัน' : nowHour < 21 ? 'มื้อเย็น' : 'ของว่าง';
+  var stats = {};
+  (mealHistory || []).forEach(function(m) {
+    var key = m && quickLogName(m.foodName);
+    if (!key) return;
+    var s = stats[key] = stats[key] || { here: 0, total: 0, last: 0 }, h = mealClockHour(m);
+    s.total++;
+    s.last = Math.max(s.last, +m.id || 0);
+    if (m.label === slot || (h !== null && Math.abs(h - nowHour) <= QUICKLOG_NEAR_H)) s.here++;
+  });
+  return (items || []).map(function(item, i) {
+    var s = stats[quickLogName(item.foodName)] || { here: 0, total: 0, last: 0 };
+    return { item: item, i: i, here: s.here, total: s.total, last: s.last };
+  }).sort(function(a, b) {
+    if (!a.here && !b.here) return a.i - b.i;
+    return b.here - a.here || b.total - a.total || b.last - a.last || a.i - b.i;
+  });
+}
+function _quickLogRowHTML(name, kcal, pro, crb, fat, onclickExpr, fib, often) {
   return '<div class="meal-item" onclick="'+onclickExpr+'"><div class="meal-thumb-ph">🍽️</div>'+
-    '<div class="meal-info"><div class="meal-name">'+escapeHTML(name)+'</div>'+
+    '<div class="meal-info"><div class="meal-name">'+escapeHTML(name)+'</div>'+(often?'<span class="quicklog-often">กินบ่อยช่วงนี้</span>':'')+
     '<div class="meal-macros"><span class="meal-tag" style="color:var(--blue)">P '+(pro||0)+'g</span><span class="meal-tag" style="color:var(--green)">C '+(crb||0)+'g</span><span class="meal-tag" style="color:var(--purple)">F '+(fat||0)+'g</span>'+(fib?'<span class="meal-tag" style="color:#a3763b">Fi '+fib+'g</span>':'')+'</div></div>'+
     '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;"><div class="meal-cal">'+(kcal||0)+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div><div class="meal-chevron">›</div></div></div>';
 }
@@ -7349,14 +7380,31 @@ function openQuickLogSheet() {
   var emptyEl = document.getElementById('quicklog-empty');
   var favSection = document.getElementById('quicklog-fav-section');
   var recentSection = document.getElementById('quicklog-recent-section');
-  var favs = (S.favorites||[]).slice(0, 8);
-  var recents = getRecentDistinctMeals(8);
-  if (favEl) favEl.innerHTML = favs.map(function(f){
-    return _quickLogRowHTML(f.foodName, f.calories, f.protein, f.carbs, f.fat, 'quickLogUseFavorite('+f.id+')', f.fiber);
-  }).join('');
-  if (recentEl) recentEl.innerHTML = recents.map(function(m){
-    return _quickLogRowHTML(m.foodName, m.calories, m.protein, m.carbs, m.fat, 'quickLogReuseMeal('+m.id+')', m.fiber);
-  }).join('');
+  var today = localDateStr(), from = new Date(today + 'T12:00:00');
+  from.setDate(from.getDate() - QUICKLOG_DAYS);
+  var since = localDateStr(from), hour = dayHour() + new Date().getMinutes() / 60;
+  var history = S.meals.filter(function(m){ return m.date >= since && m.date <= today; });
+  // The best few for this time of day, over both lists; a menu in both is marked once.
+  var often = {}, pool = (S.favorites||[]).concat(getRecentDistinctMeals(Infinity));
+  rankQuickLogItems(pool, history, hour).forEach(function(r){
+    var key = quickLogName(r.item.foodName);
+    if (r.here >= QUICKLOG_OFTEN && Object.keys(often).length < QUICKLOG_BADGES) often[key] = true;
+  });
+  var marked = {};
+  // The eight always listed, plus any of the best few from further back.
+  var rows = function(items, fn) {
+    return rankQuickLogItems(items, history, hour)
+      .filter(function(r){ return r.i < 8 || often[quickLogName(r.item.foodName)]; })
+      .map(function(r){
+        var f = r.item, key = quickLogName(f.foodName), mark = often[key] && !marked[key];
+        if (mark) marked[key] = true;
+        return _quickLogRowHTML(f.foodName, f.calories, f.protein, f.carbs, f.fat, fn+'('+f.id+')', f.fiber, mark);
+      });
+  };
+  var favs = rows(S.favorites, 'quickLogUseFavorite');
+  var recents = rows(getRecentDistinctMeals(Infinity), 'quickLogReuseMeal');
+  if (favEl) favEl.innerHTML = favs.join('');
+  if (recentEl) recentEl.innerHTML = recents.join('');
   if (favSection) favSection.style.display = favs.length ? 'block' : 'none';
   if (recentSection) recentSection.style.display = recents.length ? 'block' : 'none';
   if (emptyEl) emptyEl.style.display = (favs.length===0 && recents.length===0) ? 'block' : 'none';
