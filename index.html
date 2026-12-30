@@ -118,7 +118,13 @@ body{font-family:'Sarabun',sans-serif;background:var(--bg);color:var(--text);min
 
 /* ── Header ── */
 .header{padding:16px 18px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border);}
-.logo{display:flex;align-items:center;gap:11px;min-width:0;overflow:hidden;}
+.logo{display:flex;align-items:center;gap:11px;min-width:0;overflow:hidden;flex-shrink:0;}
+.hdr-actions{display:flex;align-items:center;gap:6px;min-width:0;}
+.hdr-actions .date-badge{flex-shrink:1000;}
+/* 44px; only the app's largest text sizes, which zoom the page, may take some of it back */
+.hdr-btn{width:44px;aspect-ratio:1;flex:0 1 auto;min-width:32px;display:flex;align-items:center;justify-content:center;padding:0;background:var(--surface2);border:1px solid var(--border-md);border-radius:50%;cursor:pointer;}
+.hdr-btn svg{width:18px;height:18px;}
+@media (max-width:380px){.logo-sub{display:none;}}
 .logo-icon{width:38px;height:38px;border-radius:12px;flex-shrink:0;}
 .logo-text{font-size:19px;font-weight:800;letter-spacing:-0.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .logo-sub{font-size:11px;color:var(--text3);margin-top:1px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -127,7 +133,7 @@ body{font-family:'Sarabun',sans-serif;background:var(--bg);color:var(--text);min
 /* ── AI Chat (ask your data) ── */
 .primary-fab{position:fixed;right:16px;bottom:calc(var(--nav-h) + 16px);width:54px;height:54px;border-radius:50%;background:var(--accent);border:none;color:#fff;font-size:26px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:300;transition:transform .2s,opacity .2s;}
 .primary-fab:active{transform:scale(0.92);}
-@media(min-width:600px){.primary-fab{right:calc(50% - 430px + 16px);}}
+@media(min-width:600px){.primary-fab{right:max(16px,calc(50% - 430px + 16px));}}
 .chat-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:400;backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);}
 .chat-overlay.open{display:block;}
 .chat-panel{position:fixed;left:50%;transform:translateX(-50%) translateY(100%);bottom:0;width:100%;max-width:480px;height:80vh;max-height:80vh;background:var(--bg);border-top-left-radius:24px;border-top-right-radius:24px;border-top:1px solid var(--border-md);z-index:401;display:flex;flex-direction:column;transition:transform .3s cubic-bezier(.4,0,.2,1);}
@@ -461,10 +467,6 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 .ai-playbook-bullet{width:6px;height:6px;border-radius:50%;background:var(--purple);margin-top:6px;flex-shrink:0;}
 
 /* ── FITNESS STYLES ── */
-.ft-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:12px;}
-.ft-stat{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:13px 8px;text-align:center;}
-.ft-stat-val{font-size:19px;font-weight:800;}
-.ft-stat-name{font-size:11px;color:var(--text3);margin-top:3px;font-weight:600;}
 .ft-net-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card);padding:18px;margin-bottom:12px;text-align:center;}
 .ft-net-val{font-size:34px;font-weight:800;line-height:1;}
 .ft-net-sub{font-size:11px;color:var(--text2);margin-top:5px;font-weight:600;}
@@ -562,6 +564,52 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 .tab-row{gap:6px;border-bottom:none;padding-bottom:2px;}
 .tab-pill{padding:7px 14px;border:1px solid var(--border-md);border-radius:16px;background:var(--surface);color:var(--text2);margin-bottom:0;}
 .tab-pill.active{background:var(--accent);border-color:var(--accent);color:#fffdf8;}
+@media (min-width:600px){.fold-dense{grid-auto-flow:dense;}}
+/* five sub-tabs and the four panes always fit, 360px included */
+.tab-fit{gap:4px;}
+.tab-fit .tab-pill{flex:1 1 auto;min-width:0;min-height:40px;padding:7px 2px;}
+.seg-row{display:flex;gap:4px;background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:3px;margin-bottom:14px;}
+.seg-pill{flex:1 1 auto;min-width:0;min-height:38px;padding:6px 2px;border:none;border-radius:11px;background:transparent;color:var(--text2);font-family:inherit;font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;}
+.seg-pill.active{background:var(--accent-dim);color:var(--accent);font-weight:700;box-shadow:inset 0 0 0 1px var(--accent);}
+.ft-stat-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:10px 0;margin-bottom:12px;text-align:center;}
+.ft-stat-strip>div+div{border-left:1px solid var(--border);}
+.ft-stat-strip b{display:block;font-size:18px;font-weight:800;line-height:1.3;}
+.ft-stat-strip span{font-size:11px;color:var(--text2);}
+.fold-card>summary,.fold-inner>summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:14px;font-weight:700;color:var(--text);cursor:pointer;list-style:none;}
+.fold-card>summary::-webkit-details-marker,.fold-inner>summary::-webkit-details-marker{display:none;}
+.fold-card>summary::after,.fold-inner>summary::after{content:'▼';font-size:12px;color:var(--text3);}
+.fold-card[open]>summary::after,.fold-inner[open]>summary::after{content:'▲';}
+.card.fold-card{padding-top:6px;padding-bottom:6px;}
+.card.fold-card[open]{padding-bottom:18px;}
+.plan-strip{margin-bottom:14px;}
+.plan-strip-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;}
+.plan-strip-day{min-height:50px;padding:4px 0;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text2);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;}
+.plan-strip-day.today{border-color:var(--accent);}
+.plan-strip-day.active{background:var(--accent);border-color:var(--accent);color:var(--surface);font-weight:700;}
+.plan-strip i{display:inline-block;width:6px;height:6px;border-radius:50%;box-sizing:border-box;border:1px solid var(--text3);}
+.plan-strip i.train{background:var(--accent);border-color:var(--accent);}
+.plan-strip-day.active i{border-color:currentColor;}
+.plan-strip-day.active i.train{background:currentColor;}
+.plan-strip-foot{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--text2);margin-top:4px;}
+.plan-strip-foot i{margin:0 4px 1px 0;}.plan-strip-foot i+i,.plan-strip-foot i.rest{margin-left:8px;}
+.plan-strip-foot .link-btn{min-height:36px;}
+.sleep-sum{display:grid;grid-template-columns:1fr 1fr;gap:14px 12px;}
+.sleep-sum span{display:block;font-size:12px;color:var(--text2);}
+.sleep-sum b{display:block;font-size:22px;font-weight:700;line-height:1.35;}
+.tap-card{cursor:pointer;}
+.tap-card::after{content:'›';position:absolute;right:16px;top:12px;font-size:20px;line-height:1;color:var(--text3);}
+.macro-gap-btn{width:100%;min-height:44px;margin-top:12px;padding:8px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--accent-dim);border:1px solid var(--accent);border-radius:12px;color:var(--text);font-family:inherit;font-size:13px;text-align:left;cursor:pointer;}
+.macro-gap-btn b{color:var(--accent);white-space:nowrap;}
+.cs-head,.cs-foot{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;font-size:12px;color:var(--text2);}
+.cs-head b{color:var(--text);}
+.cs-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:10px 0;}
+.cs-grid span{text-align:center;font-size:11px;color:var(--text2);}
+.cs{display:block;height:18px;border-radius:5px;background:var(--surface3);}
+.cs1{background:color-mix(in srgb,var(--accent) 35%,var(--surface));}
+.cs2{background:color-mix(in srgb,var(--accent) 65%,var(--surface));}
+.cs3{background:var(--accent);}
+.cs-today{outline:2px solid var(--text2);outline-offset:1px;}
+.cs-key{display:flex;align-items:center;gap:3px;}.cs-key .cs{width:12px;height:12px;border-radius:3px;}
 /* ── 1b hero: no ring/%, big number + flat macro columns ── */
 .hybrid-cal-card .ring-wrap{display:none;}
 .hybrid-cal-big{font-size:38px;}
@@ -799,11 +847,11 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
       </div>
     </div>
     <!-- min-width:0 (ไม่ใช่ flex-shrink:0): ตอน font ระบบใหญ่ ให้ date badge หดแบบ ellipsis แทนที่จะดันโลโก้ฝั่งซ้ายจนไอคอนโดนตัด -->
-    <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+    <div class="hdr-actions">
       <div class="date-badge" id="todayDate"></div>
-      <button onclick="openChat()" aria-label="ถามโค้ช AI" title="ถาม AI เกี่ยวกับข้อมูลของคุณ" style="background:var(--surface2);border:1px solid var(--border-md);border-radius:50%;width:34px;height:34px;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text2)" stroke-width="2" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.4-4.1-1L3 20l1.1-5.4A8.5 8.5 0 1 1 21 11.5z"></path></svg></button>
-      <button onclick="toggleTheme()" id="theme-toggle" aria-label="สลับธีม" style="background:var(--surface2);border:1px solid var(--border-md);border-radius:50%;width:34px;height:34px;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text2)" stroke-width="2" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg></button>
-      <button onclick="showPage('settings')" aria-label="ตั้งค่า" style="background:var(--surface2);border:1px solid var(--border-md);border-radius:50%;width:34px;height:34px;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text2)" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.5 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.07-.4.1-.8.1-1.2z"></path></svg></button>
+      <button onclick="openChat()" aria-label="ถามโค้ช AI" title="ถาม AI เกี่ยวกับข้อมูลของคุณ" class="hdr-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text2)" stroke-width="2" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.4-4.1-1L3 20l1.1-5.4A8.5 8.5 0 1 1 21 11.5z"></path></svg></button>
+      <button onclick="toggleTheme()" id="theme-toggle" aria-label="สลับธีม" class="hdr-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text2)" stroke-width="2" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg></button>
+      <button onclick="showPage('settings')" aria-label="ตั้งค่า" class="hdr-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text2)" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.5 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.07-.4.1-.8.1-1.2z"></path></svg></button>
     </div>
   </div>
   </div><!-- end sticky-top -->
@@ -840,7 +888,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
     <!-- SETUP HUB: daily logging nudge (meal-first). Populated by renderSetupHub() -->
     <div id="setup-hub-slot" class="fold-full"></div>
 
-    <div class="fold-grid">
+    <div class="fold-grid fold-dense">
     <!-- HYBRID: ring + แคลโต + macro chips -->
     <div class="card hybrid-cal-card">
       <div class="hybrid-top">
@@ -866,15 +914,16 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div class="mchip mchip-f"><div class="mchip-v" id="d-f" style="color:var(--purple)">0g</div><div class="mchip-n">ไขมัน</div><div class="macro-bar"><div class="macro-bar-fill" id="b-f" style="background:var(--purple);width:0%"></div></div></div>
         <div class="mchip mchip-g"><div class="mchip-v" id="d-g" style="color:var(--fire)">0</div><div class="mchip-n">เป้าแคล</div><div class="macro-bar"><div class="macro-bar-fill" id="b-g" style="background:var(--fire);width:0%"></div></div></div>
       </div>
+      <button type="button" id="macro-gap-btn" class="macro-gap-btn" style="display:none;" onclick="askMacroGap()"></button>
       <div id="dash-ea-badge" style="display:none;margin-top:10px;padding:8px 12px;border-radius:12px;"></div>
       <details class="goal-details">
         <summary>เป้าหมายสารอาหารแบบละเอียด</summary>
         <div style="margin-top:12px;">
           <div class="goal-bar-wrap"><div class="goal-bar-header"><span class="goal-bar-name">แคลอรี่</span><span class="goal-bar-vals" id="gb-cal">0/0 kcal</span></div><div class="goal-bar-track"><div class="goal-bar-fill" id="gbf-cal" style="background:var(--fire);width:0%"></div></div></div>
           <div class="goal-bar-wrap"><div class="goal-bar-header"><span class="goal-bar-name">โปรตีน</span><span class="goal-bar-vals" id="gb-p">0/0g</span></div><div class="goal-bar-track"><div class="goal-bar-fill" id="gbf-p" style="background:var(--blue);width:0%"></div></div></div>
-          <div class="goal-bar-wrap"><div class="goal-bar-header"><span class="goal-bar-name">🍚 คาร์บ</span><span class="goal-bar-vals" id="gb-c">0/0g</span></div><div class="goal-bar-track"><div class="goal-bar-fill" id="gbf-c" style="background:var(--green);width:0%"></div></div></div>
+          <div class="goal-bar-wrap"><div class="goal-bar-header"><span class="goal-bar-name">คาร์บ</span><span class="goal-bar-vals" id="gb-c">0/0g</span></div><div class="goal-bar-track"><div class="goal-bar-fill" id="gbf-c" style="background:var(--green);width:0%"></div></div></div>
           <div class="goal-bar-wrap"><div class="goal-bar-header"><span class="goal-bar-name">ไขมัน</span><span class="goal-bar-vals" id="gb-f">0/0g</span></div><div class="goal-bar-track"><div class="goal-bar-fill" id="gbf-f" style="background:var(--purple);width:0%"></div></div></div>
-          <div class="goal-bar-wrap"><div class="goal-bar-header"><span class="goal-bar-name">🌾 ใยอาหาร</span><span class="goal-bar-vals" id="gb-fib">0/0g</span></div><div class="goal-bar-track"><div class="goal-bar-fill" id="gbf-fib" style="background:#a3763b;width:0%"></div></div></div>
+          <div class="goal-bar-wrap"><div class="goal-bar-header"><span class="goal-bar-name">ใยอาหาร</span><span class="goal-bar-vals" id="gb-fib">0/0g</span></div><div class="goal-bar-track"><div class="goal-bar-fill" id="gbf-fib" style="background:#a3763b;width:0%"></div></div></div>
         </div>
       </details>
     </div>
@@ -885,6 +934,8 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
       </div>
       <div id="dash-meals"></div>
     </div>
+    <!-- CONSISTENCY, 28 days — populated by renderConsistency(). Unfolded, it sits beside the calorie card. -->
+    <div class="card" id="consistency-card" style="display:none;"></div>
     </div><!-- end fold-grid -->
 
     <!-- DIET BREAK card (maintenance phase) — populated by renderDietBreakCard() -->
@@ -893,7 +944,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
     <!-- WEIGHT + RECOVERY pair -->
     <div class="stat-pair">
     <!-- Weight stat card (hero number) -->
-    <div class="card stat-card" id="dash-weight-card">
+    <div class="card stat-card tap-card" id="dash-weight-card" role="link" tabindex="0" onclick="openFromCard(event,'weight')" onkeydown="openFromCard(event,'weight')">
       <div class="card-title" style="margin-bottom:10px;" id="dash-weight-title">น้ำหนักล่าสุด</div>
       <div id="dash-weight-result">
         <div style="text-align:center;padding:10px 0;color:var(--text3);font-size:12px;">ยังไม่มีข้อมูลน้ำหนัก<br>
@@ -903,10 +954,10 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
     </div>
     <!-- SLEEP TRACKER CARD -->
     <!-- Recovery Card (Dashboard) -->
-    <div class="card" id="dash-recovery-card">
+    <div class="card tap-card" id="dash-recovery-card" role="link" tabindex="0" onclick="openFromCard(event,'fitness','sleep')" onkeydown="openFromCard(event,'fitness','sleep')">
       <div style="margin-bottom:10px;">
         <div class="card-title" style="margin:0;" id="dash-recovery-title">Recovery วันนี้</div>
-        <div style="font-size:11px;color:var(--text3);margin-top:2px;">กรอก sleep ที่ Fitness → Sleep</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:2px;">แตะเพื่อดูการนอน</div>
       </div>
       <div id="dash-recovery-result">
         <div style="text-align:center;padding:10px 0;color:var(--text3);font-size:12px;">ยังไม่มี Recovery Score วันนี้<br>
@@ -983,7 +1034,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 
     <!-- Insights entry point -->
     <button onclick="showPage('fitness');showFitnessTab('insights');" class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-family:inherit;text-align:left;color:var(--text);background:var(--surface);border:1px solid var(--border);width:100%;">
-      <div class="card-title" style="margin:0;">Insights — เทรนด์และความสัมพันธ์รายสัปดาห์</div>
+      <div class="card-title" style="margin:0;">วิเคราะห์ — สรุปสัปดาห์ เป้าหมาย และเทรนด์</div>
       <span style="color:var(--text3);font-size:18px;line-height:1;flex-shrink:0;">→</span>
     </button>
 
@@ -1140,42 +1191,27 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 
   <!-- FITNESS -->
   <div class="page" id="page-fitness">
-    <!-- Sub-tabs -->
-    <div class="tab-row">
-      <button class="tab-pill active" id="ftab-today" onclick="showFitnessTab('today')">บันทึก</button>
-      <button class="tab-pill" id="ftab-chart" onclick="showFitnessTab('chart')">กราฟ</button>
-      <button class="tab-pill" id="ftab-strength" onclick="showFitnessTab('strength')">Strength</button>
-      <button class="tab-pill" id="ftab-target" onclick="showFitnessTab('target')">เป้าหมาย</button>
+    <!-- Sub-tabs. The old 'chart' and 'target' tabs are panes of 'insights' now;
+         showFitnessTab('chart'|'target') still opens them. -->
+    <div class="tab-row tab-fit">
+      <button class="tab-pill active" id="ftab-today" onclick="showFitnessTab('today')">วันนี้</button>
       <button class="tab-pill" id="ftab-plan" onclick="showFitnessTab('plan')">แผน</button>
-      <button class="tab-pill" id="ftab-sleep" onclick="showFitnessTab('sleep')">Sleep</button>
-      <button class="tab-pill" id="ftab-insights" onclick="showFitnessTab('insights')">Insights</button>
+      <button class="tab-pill" id="ftab-strength" onclick="showFitnessTab('strength')">เวท</button>
+      <button class="tab-pill" id="ftab-sleep" onclick="showFitnessTab('sleep')">การนอน</button>
+      <button class="tab-pill" id="ftab-insights" onclick="showFitnessTab('insights')">วิเคราะห์</button>
     </div>
 
     <!-- TAB: TODAY -->
     <div id="ftab-content-today">
-      <!-- Net Calories Card -->
-      <div class="ft-net-card" id="ft-net-card">
-        <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">กินวันนี้ vs เป้า</div>
-        <div class="ft-net-val" id="ft-net-val" style="color:var(--green)">0</div>
-        <div class="ft-net-sub">kcal คงเหลือ</div>
-        <div class="ft-net-row" style="margin-top:6px;">
-          <span>กิน <b id="ft-eaten">0</b></span>
-          <span style="color:var(--text3)">/</span>
-          <span>เป้า <b id="ft-goal-disp">0</b></span>
-        </div>
-        <div style="font-size:11px;color:var(--text3);margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
-          net <b id="ft-net-result">0</b> kcal · หักเผา <b id="ft-burned">0</b> + ก้าว <b id="ft-step-cal">0</b><br>
-          <span style="font-size:10px;opacity:0.8;">💡 กิจกรรมรวมใน TDEE แล้ว — คุมที่ยอดกินตามเป้า</span>
-        </div>
-      </div>
-
       <!-- Today stats -->
-      <div class="ft-stat-grid">
-        <div class="ft-stat"><div class="ft-stat-val" id="ft-total-burn" style="color:var(--accent)">0</div><div class="ft-stat-name">kcal เผา</div></div>
-        <div class="ft-stat"><div class="ft-stat-val" id="ft-total-min" style="color:var(--text)">0</div><div class="ft-stat-name">นาที</div></div>
-        <div class="ft-stat"><div class="ft-stat-val" id="ft-workout-count" style="color:var(--text)">0</div><div class="ft-stat-name">session</div></div>
+      <div class="ft-stat-strip">
+        <div><b id="ft-total-burn" style="color:var(--accent)">0</b><span>kcal เผา</span></div>
+        <div><b id="ft-total-min">0</b><span>นาที</span></div>
+        <div><b id="ft-total-steps">0</b><span>ก้าว</span></div>
       </div>
 
+      <div class="fold-grid">
+      <div>
       <!-- Today's AI plan (quick reference + tap-to-fill) -->
       <div class="card" id="today-plan-card" style="display:none;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
@@ -1183,12 +1219,11 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           <span id="today-plan-badge" class="plan-day-badge"></span>
         </div>
         <div id="today-plan-body"></div>
-        <div style="font-size:11px;color:var(--text3);margin-top:8px;">แตะที่ท่าเพื่อกรอกลงฟอร์มด้านล่างอัตโนมัติ</div>
       </div>
 
       <!-- Add workout -->
-      <div class="card" id="add-workout-card">
-        <div class="card-title">เพิ่มการออกกำลังกาย</div>
+      <details class="card fold-card" id="add-workout-card">
+        <summary>เพิ่มการออกกำลังกาย</summary>
         <div class="input-group" style="margin-bottom:4px;">
           <label class="input-label">เลือกกิจกรรม</label>
           <select class="input-field" id="presetSelect" onchange="selectPresetFromDropdown(this.value)" style="cursor:pointer;">
@@ -1244,7 +1279,55 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           <input class="input-field" type="date" id="workout-date"/>
         </div>
         <button class="btn-primary" onclick="addWorkout()">➕ บันทึก Workout</button>
+      </details>
+
       </div>
+      <div>
+      <!-- Today workout list -->
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+          <div class="card-title" style="margin-bottom:0;"><span id="ft-list-title">Workout วันนี้</span> · <span id="ft-workout-count">0</span> session</div>
+          <input class="input-field" type="date" id="ft-list-date" style="width:auto;max-width:160px;padding:6px 8px;font-size:13px;" onchange="updateFitnessUI();syncStepsInputToListDate();"/>
+        </div>
+        <div id="ft-today-list"></div>
+        <button id="ft-list-today-btn" class="btn-secondary" style="display:none;width:100%;margin-top:8px;font-size:13px;" onclick="resetListDate()">↩︎ กลับมาวันนี้</button>
+      </div>
+
+      <!-- Step Count -->
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-title" id="ft-steps-title">👟 จำนวนก้าววันนี้</div>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <input class="input-field" type="number" id="ft-steps-input" placeholder="เช่น 8000" min="0" max="100000"
+            style="flex:1;" oninput="saveSteps()"/>
+          <div style="text-align:right;min-width:80px;">
+            <div style="font-size:16px;font-weight:700;color:var(--green);" id="ft-steps-kcal-display">0 kcal</div>
+            <div style="font-size:11px;color:var(--text3);">จากก้าวเดิน</div>
+          </div>
+        </div>
+        <div style="font-size:11px;color:var(--text3);margin-top:6px;">
+          📱 ดูจำนวนก้าวจากแอปสุขภาพหรือนาฬิกาที่คุณใช้ แล้วกรอกที่นี่<br>
+          สูตร: ก้าว × 0.028 × (น้ำหนัก÷70) — พลังงาน "ส่วนเกินจากการนั่งเฉย ๆ" (เดิน ~3.5 METs หักค่า resting 1 MET ออกแล้ว) นับรวมใน Net Calories อัตโนมัติ
+        </div>
+      </div>
+
+      <!-- Net Calories Card -->
+      <div class="ft-net-card" id="ft-net-card">
+        <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">กินวันนี้ vs เป้า</div>
+        <div class="ft-net-val" id="ft-net-val" style="color:var(--green)">0</div>
+        <div class="ft-net-sub">kcal คงเหลือ</div>
+        <div class="ft-net-row" style="margin-top:6px;">
+          <span>กิน <b id="ft-eaten">0</b></span>
+          <span style="color:var(--text3)">/</span>
+          <span>เป้า <b id="ft-goal-disp">0</b></span>
+        </div>
+        <div style="font-size:11px;color:var(--text3);margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+          net <b id="ft-net-result">0</b> kcal · หักเผา <b id="ft-burned">0</b> + ก้าว <b id="ft-step-cal">0</b><br>
+          <span style="font-size:10px;opacity:0.8;">💡 กิจกรรมรวมใน TDEE แล้ว — คุมที่ยอดกินตามเป้า</span>
+        </div>
+      </div>
+
+      </div>
+      </div><!-- end fold-grid -->
 
       <!-- Exercise bottom sheet -->
       <div class="ex-sheet-overlay" id="ex-sheet-overlay" onclick="closeExSheetIfBg(event)">
@@ -1299,33 +1382,6 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         </div>
       </div>
 
-      <!-- Step Count -->
-      <div class="card" style="margin-bottom:14px;">
-        <div class="card-title" id="ft-steps-title">👟 จำนวนก้าววันนี้</div>
-        <div style="display:flex;gap:10px;align-items:center;">
-          <input class="input-field" type="number" id="ft-steps-input" placeholder="เช่น 8000" min="0" max="100000"
-            style="flex:1;" oninput="saveSteps()"/>
-          <div style="text-align:right;min-width:80px;">
-            <div style="font-size:16px;font-weight:700;color:var(--green);" id="ft-steps-kcal-display">0 kcal</div>
-            <div style="font-size:11px;color:var(--text3);">จากก้าวเดิน</div>
-          </div>
-        </div>
-        <div style="font-size:11px;color:var(--text3);margin-top:6px;">
-          📱 ดูจำนวนก้าวจากแอปสุขภาพหรือนาฬิกาที่คุณใช้ แล้วกรอกที่นี่<br>
-          สูตร: ก้าว × 0.028 × (น้ำหนัก÷70) — พลังงาน "ส่วนเกินจากการนั่งเฉย ๆ" (เดิน ~3.5 METs หักค่า resting 1 MET ออกแล้ว) นับรวมใน Net Calories อัตโนมัติ
-        </div>
-      </div>
-
-      <!-- Today workout list -->
-      <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-          <div class="card-title" id="ft-list-title" style="margin-bottom:0;">Workout วันนี้</div>
-          <input class="input-field" type="date" id="ft-list-date" style="width:auto;max-width:160px;padding:6px 8px;font-size:13px;" onchange="updateFitnessUI();syncStepsInputToListDate();"/>
-        </div>
-        <div id="ft-today-list"></div>
-        <button id="ft-list-today-btn" class="btn-secondary" style="display:none;width:100%;margin-top:8px;font-size:13px;" onclick="resetListDate()">↩︎ กลับมาวันนี้</button>
-      </div>
-
       <!-- Backdated workout history -->
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;" onclick="toggleWorkoutHistory()">
@@ -1333,41 +1389,6 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           <span id="ft-history-caret" style="font-size:13px;color:var(--text3);">▼</span>
         </div>
         <div id="ft-history-list" style="display:none;margin-top:10px;"></div>
-      </div>
-    </div>
-
-    <!-- TAB: CHART -->
-    <div id="ftab-content-chart" style="display:none;">
-      <div id="ft-chart-section">
-      <div class="card">
-        <div class="card-title" style="margin-bottom:8px;">แคล + เวลา (7 วันล่าสุด) <span style="font-size:11px;color:var(--text3);font-weight:400;">แกนซ้าย=kcal แกนขวา=นาที</span></div>
-        
-        <div style="position:relative;height:130px;width:100%;"><canvas id="ftChartCombined"></canvas></div>
-      </div>
-      <div class="card">
-        <div class="card-title" style="margin-bottom:8px;">Net Calories รายวัน <span style="font-size:11px;color:var(--text3);font-weight:400;">🟢ต่ำกว่าเป้า 🔴เกินเป้า</span></div>
-        
-        <div style="position:relative;height:120px;width:100%;"><canvas id="ftChartNet"></canvas></div>
-      </div>
-      </div><!-- end ft-chart-section -->
-      <!-- Per-category trend: kept OUTSIDE ft-target-dashboard so the chart
-           canvas survives that card's innerHTML re-renders -->
-      <div class="card" id="target-trend-card" style="margin-top:14px;">
-        <div class="card-title" style="margin-bottom:8px;">เทรนด์ตามหมวด</div>
-        <div id="target-outlier-banner" style="display:none;"></div>
-        <select class="input-field" id="target-trend-select" onchange="renderTargetTrendChart()" style="margin-bottom:10px;">
-          <option value="weight">น้ำหนัก (กก.)</option>
-          <option value="bf">% Body Fat</option>
-          <option value="muscle">Skeletal Muscle %</option>
-          <option value="visceral">🫀 Visceral Fat</option>
-          <option value="bmi">BMI</option>
-          <option value="lean">🦾 Lean Mass (กก.)</option>
-        </select>
-        <div id="target-trend-empty" style="display:none;text-align:center;padding:16px 0;color:var(--text3);font-size:12px;">ยังไม่มีข้อมูลหมวดนี้พอ — บันทึกน้ำหนัก/Body Composition อย่างน้อย 2 ครั้งเพื่อดู trend</div>
-        <div id="target-trend-wrap" style="position:relative;height:180px;width:100%;">
-          <canvas id="targetTrendChart"></canvas>
-        </div>
-        <div id="target-trend-note" style="font-size:11px;color:var(--text3);margin-top:6px;text-align:center;">🟢 เส้นประ = เป้าหมายจาก Fitness Target</div>
       </div>
     </div>
 
@@ -1395,28 +1416,12 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
       </div>
     </div>
 
-    <!-- TAB: TARGET -->
-    <div id="ftab-content-target" style="display:none;">
-      <div id="ft-target-dashboard">
-        <div class="empty-state"><div class="empty-icon">🎯</div><div class="empty-text">ยังไม่มี Fitness Target</div><div class="empty-sub">ไปที่ ⚙️ ตั้งค่า → Fitness Target เพื่อกรอกข้อมูล</div></div>
-      </div>
-    </div>
-
     <!-- TAB: PLAN (AI Weekly) -->
     <div id="ftab-content-plan" style="display:none;">
-      <div class="card">
-        <div class="card-title">AI แนะนำ Workout Plan รายสัปดาห์</div>
-        <div style="font-size:13px;color:var(--text2);margin-bottom:12px;line-height:1.6;">
-          AI จะวิเคราะห์จาก Goal Mode, Adaptive TDEE, macro, Training Focus และวันพักที่คุณระบุ เพื่อสร้างแผนออกกำลังกายที่เหมาะสม
-        </div>
-        <div class="input-group" style="margin-bottom:12px;">
-          <label class="input-label">วันที่ต้องการพัก / ไม่สะดวกออกกำลังกาย</label>
-          <textarea class="input-field" id="plan-rest-days" rows="2" placeholder="เช่น วันพุธ, วันอาทิตย์ หรือ Wednesday, Sunday" style="resize:none;font-size:16px;line-height:1.5;"></textarea>
-          <div style="font-size:11px;color:var(--text3);margin-top:5px;line-height:1.5;">AI จะล็อกวันที่ระบุเป็น Rest / Recovery และกระจายเวท + คาร์ดิโอไปวันอื่น โดยยังยึด Goal Mode เดิม</div>
-        </div>
-        <button class="btn-primary" id="planBtn" onclick="generatePlan()">✨ สร้างแผนสัปดาห์นี้</button>
-        <div id="planSavedLabel" style="font-size:11px;color:var(--text3);text-align:center;margin-top:8px;display:none;"></div>
-      </div>
+      <!-- One tap per day; the dot marks a training day. Filled by renderPlanDayStrip() -->
+      <div id="plan-day-strip" class="plan-strip" style="display:none;"></div>
+      <div class="loading" id="planLoading"><div class="spinner"></div><div style="font-size:14px;color:var(--text2);">AI กำลังวิเคราะห์...</div></div>
+      <div id="planResult"></div>
       <div class="card" id="progression-card" style="display:none;">
         <div id="progression-header" style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;" onclick="toggleProgressionOverview()">
           <div class="card-title" style="margin-bottom:0;">ความก้าวหน้ารายท่า</div>
@@ -1434,20 +1439,19 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           <div id="progression-list"></div>
         </div>
       </div>
-      <div class="loading" id="planLoading"><div class="spinner"></div><div style="font-size:14px;color:var(--text2);">AI กำลังวิเคราะห์...</div></div>
-      <div class="input-group" id="plan-day-filter-row" style="margin-bottom:10px;display:none;">
-        <label class="input-label">กรองดูเฉพาะวัน</label>
-        <select class="input-field" id="plan-day-filter" onchange="renderPlanFiltered()">
-          <option value="all">ทั้งสัปดาห์ (7 วัน)</option>
-          <option value="วันอาทิตย์">วันอาทิตย์</option>
-          <option value="วันจันทร์">วันจันทร์</option>
-          <option value="วันอังคาร">วันอังคาร</option>
-          <option value="วันพุธ">วันพุธ</option>
-          <option value="วันพฤหัสบดี">วันพฤหัสบดี</option>
-          <option value="วันศุกร์">วันศุกร์</option>
-          <option value="วันเสาร์">วันเสาร์</option>
-        </select>
-      </div>
+      <details class="card fold-card" id="plan-generate-card" open>
+        <summary>สร้างแผนรายสัปดาห์ด้วย AI</summary>
+        <div style="font-size:13px;color:var(--text2);margin-bottom:12px;line-height:1.6;">
+          AI จะวิเคราะห์จาก Goal Mode, Adaptive TDEE, macro, Training Focus และวันพักที่คุณระบุ เพื่อสร้างแผนออกกำลังกายที่เหมาะสม
+        </div>
+        <div class="input-group" style="margin-bottom:12px;">
+          <label class="input-label">วันที่ต้องการพัก / ไม่สะดวกออกกำลังกาย</label>
+          <textarea class="input-field" id="plan-rest-days" rows="2" placeholder="เช่น วันพุธ, วันอาทิตย์ หรือ Wednesday, Sunday" style="resize:none;font-size:16px;line-height:1.5;"></textarea>
+          <div style="font-size:11px;color:var(--text3);margin-top:5px;line-height:1.5;">AI จะล็อกวันที่ระบุเป็น Rest / Recovery และกระจายเวท + คาร์ดิโอไปวันอื่น โดยยังยึด Goal Mode เดิม</div>
+        </div>
+        <button class="btn-primary" id="planBtn" onclick="generatePlan()">✨ สร้างแผนสัปดาห์นี้</button>
+        <div id="planSavedLabel" style="font-size:11px;color:var(--text3);text-align:center;margin-top:8px;display:none;"></div>
+      </details>
       <div class="card" id="plan-swap-row" style="margin-bottom:14px;display:none;">
         <div class="card-title">สลับวันในแผน</div>
         <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.5;">ย้ายวันออกกำลังกาย/วันพักสลับกัน โดยไม่ต้องสร้างแผนใหม่ — แคลและคาร์บของวันพักจะปรับตามทันที</div>
@@ -1474,12 +1478,24 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           <button class="btn-primary" style="flex-shrink:0;width:auto;padding:10px 16px;" onclick="swapPlanDays()">สลับ</button>
         </div>
       </div>
-      <div id="planResult"></div>
     </div>
 
     <!-- TAB: SLEEP -->
     <div id="ftab-content-sleep" style="display:none;">
+      <div class="fold-grid">
+      <div>
+      <!-- Latest night at a glance — populated by renderSleepSummary() -->
+      <div class="card" id="sleep-summary-card"></div>
+      <div class="card">
+        <div class="card-title" style="margin-bottom:8px;">เทรนด์การนอน (14 วันล่าสุด)</div>
+        <div id="sleep-trend-empty" style="text-align:center;padding:18px 0;color:var(--text3);font-size:12px;">ยังไม่มีข้อมูลพอ — บันทึก sleep อย่างน้อย 2 คืนเพื่อดู trend</div>
+        <div id="sleep-trend-wrap" style="display:none;position:relative;height:150px;width:100%;">
+          <canvas id="sleepTrendChart"></canvas>
+        </div>
+      </div>
       <div id="daily-checkin-card" style="display:none;flex-direction:column;gap:10px;margin-bottom:12px;"></div>
+      </div>
+      <div>
       <div class="card" id="polar-card" style="display:none;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
           <div style="min-width:0;">
@@ -1491,20 +1507,22 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div id="polar-warning" style="display:none;font-size:11px;color:#eab308;line-height:1.6;margin-top:8px;overflow-wrap:anywhere;"></div>
         <button type="button" id="polar-disconnect-btn" style="display:none;background:none;border:none;padding:8px 0 0;font-size:11px;color:var(--text3);text-decoration:underline;cursor:pointer;" onclick="disconnectPolar()">ยกเลิกการเชื่อมต่อ</button>
       </div>
-      <div class="card">
-        <div class="card-title" style="margin-bottom:8px;">เทรนด์การนอน (14 วันล่าสุด)</div>
-        <div id="sleep-trend-empty" style="text-align:center;padding:18px 0;color:var(--text3);font-size:12px;">ยังไม่มีข้อมูลพอ — บันทึก sleep อย่างน้อย 2 คืนเพื่อดู trend</div>
-        <div id="sleep-trend-wrap" style="display:none;position:relative;height:150px;width:100%;">
-          <canvas id="sleepTrendChart"></canvas>
-        </div>
+      <div class="card" id="recovery-analysis-card">
+        <div class="card-title" style="margin-bottom:10px;">วิเคราะห์ Recovery วันนี้</div>
+        <div style="font-size:11px;color:var(--text3);margin-bottom:10px;">ต้องมีข้อมูลการนอนของวันนี้ก่อน</div>
+        <button id="morning-recovery-btn" onclick="generateMorningRecovery()" style="width:100%;padding:10px;background:var(--green);border:none;border-radius:12px;color:white;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.2s;" onmouseover="this.style.opacity='0.85'" onmouseout="this.style.opacity='1'">
+          <span>🌅</span><span>วิเคราะห์ Recovery วันนี้</span>
+        </button>
+        <div id="morning-recovery-result" style="display:none;margin-top:12px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:12px;"></div>
       </div>
-      <div class="card">
+
+      <div class="card" id="sleep-form-card">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
           <div>
-            <div class="card-title" style="margin:0;">Sleep Tracker</div>
+            <div class="card-title" style="margin:0;">บันทึกการนอน</div>
             <div style="font-size:11px;color:var(--text3);margin-top:2px;">กรอกเองหรือแนบภาพหน้าจอจากแอปสุขภาพ/นาฬิกาที่คุณใช้ ให้ AI ช่วยกรอกให้</div>
           </div>
-          <div id="sleep-saved-badge" style="display:none;font-size:11px;color:var(--green);font-weight:600;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);border-radius:20px;padding:3px 10px;">✓ บันทึกแล้ว</div>
+          <div id="sleep-saved-badge" style="display:none;white-space:nowrap;flex-shrink:0;font-size:11px;color:var(--green);font-weight:600;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);border-radius:20px;padding:3px 10px;">✓ บันทึกแล้ว</div>
         </div>
         <div class="input-group" style="margin-bottom:14px;">
           <label class="input-label">คืนของวันที่ (เลือกวันย้อนหลังเพื่อกรอกคืนที่ยังไม่ได้บันทึก)</label>
@@ -1516,6 +1534,9 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           <div style="font-size:11px;color:var(--text3);margin-top:5px;">ถ่าย/แนบภาพหน้าจอสรุปการนอนจากแอปสุขภาพหรือนาฬิกาที่คุณใช้ — AI จะกรอกช่องที่อ่านได้ให้ ตรวจสอบก่อนกดบันทึก</div>
           <div id="sleep-import-result" style="display:none;font-size:11px;line-height:1.6;border-radius:8px;padding:7px 10px;margin-top:8px;"></div>
         </div>
+        <div id="sleep-view-banner" style="display:none;background:rgba(99,102,241,0.1);border:1px solid rgba(99,102,241,0.3);border-radius:10px;padding:8px 12px;font-size:12px;color:#818cf8;margin-bottom:10px;">คืนนี้บันทึกไว้แล้ว — ดูอย่างเดียว แก้ไขไม่ได้ <button onclick="onSleepDateChange(localDateStr())" style="background:none;border:none;color:#818cf8;font-size:12px;cursor:pointer;text-decoration:underline;padding:0;margin-left:6px;">กลับวันนี้</button></div>
+        <details class="fold-inner" id="sleep-form-fold">
+        <summary>กรอกหรือดูค่าทั้งหมด</summary>
         <div style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;">⏱️ ระยะเวลาการนอน</div>
         <div style="margin-bottom:8px;"><label class="input-label">🛏️ Time in Bed <span style="font-size:11px;color:var(--text3);font-weight:400;">(เวลาอยู่บนเตียงทั้งหมด)</span></label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -1559,15 +1580,21 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           <div><label class="input-label">HRV Baseline</label><div style="position:relative;"><input class="input-field" type="number" id="sleep-hrv-baseline" min="10" max="200" placeholder="36" oninput="onHRVBaselineFieldInput()"/><span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--text3);pointer-events:none;">ms</span></div></div>
         </div>
         <div id="hrv-baseline-hint" style="font-size:10px;color:var(--text3);margin:-10px 0 14px;line-height:1.4;"></div>
-        <div id="sleep-view-banner" style="display:none;background:rgba(99,102,241,0.1);border:1px solid rgba(99,102,241,0.3);border-radius:10px;padding:8px 12px;font-size:12px;color:#818cf8;margin-bottom:10px;">คืนนี้บันทึกไว้แล้ว — ดูอย่างเดียว แก้ไขไม่ได้ <button onclick="onSleepDateChange(localDateStr())" style="background:none;border:none;color:#818cf8;font-size:12px;cursor:pointer;text-decoration:underline;padding:0;margin-left:6px;">กลับวันนี้</button></div>
         <button class="btn-primary" id="sleep-save-btn" onclick="saveSleep()">บันทึก Sleep Data</button>
-        <div style="font-size:11px;color:var(--text3);text-align:center;margin-top:10px;">ดูผลวิเคราะห์ Recovery ได้ที่ <a href="#" onclick="event.preventDefault();showFitnessTab('insights');" style="color:var(--accent);font-weight:600;">Insights</a> หลังบันทึก Sleep วันนี้</div>
+        </details>
       </div>
+      </div>
+      </div><!-- end fold-grid -->
     </div>
     <div id="ftab-content-insights" style="display:none;">
-      <!-- Consolidated analysis/trend hub: weekly review, correlations, weight trend
-           (+ AI deep-dive), recovery analysis, and behavior insights all live here now
-           instead of being scattered across Dashboard / Weight / Sleep. -->
+      <!-- Everything that looks back: one pane at a time, switched by showInsightsPane() -->
+      <div class="seg-row" role="tablist">
+        <button class="seg-pill active" id="ins-tab-week" onclick="showInsightsPane('week')">สัปดาห์</button>
+        <button class="seg-pill" id="ins-tab-target" onclick="showInsightsPane('target')">เป้าหมาย</button>
+        <button class="seg-pill" id="ins-tab-weight" onclick="showInsightsPane('weight')">น้ำหนัก</button>
+        <button class="seg-pill" id="ins-tab-behavior" onclick="showInsightsPane('behavior')">พฤติกรรม</button>
+      </div>
+      <div id="ins-pane-week">
       <div class="card fold-full" id="weekly-review-card" style="margin:0 0 14px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
           <div>
@@ -1579,6 +1606,55 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div id="weekly-review-body"><div style="text-align:center;padding:18px 0;color:var(--text3);font-size:12px;">กำลังคำนวณ...</div></div>
       </div>
 
+      <div id="ft-chart-section">
+      <div class="card">
+        <div class="card-title" style="margin-bottom:8px;">แคล + เวลา (7 วันล่าสุด) <span style="font-size:11px;color:var(--text3);font-weight:400;">แกนซ้าย=kcal แกนขวา=นาที</span></div>
+        
+        <div style="position:relative;height:130px;width:100%;"><canvas id="ftChartCombined"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-title" style="margin-bottom:8px;">Net Calories รายวัน <span style="font-size:11px;color:var(--text3);font-weight:400;">🟢ต่ำกว่าเป้า 🔴เกินเป้า</span></div>
+        
+        <div style="position:relative;height:120px;width:100%;"><canvas id="ftChartNet"></canvas></div>
+      </div>
+      </div><!-- end ft-chart-section -->
+      </div>
+      <div id="ins-pane-target" style="display:none;">
+      <div id="ft-target-dashboard">
+        <div class="empty-state"><div class="empty-icon">🎯</div><div class="empty-text">ยังไม่มี Fitness Target</div><div class="empty-sub">ไปที่ ⚙️ ตั้งค่า → Fitness Target เพื่อกรอกข้อมูล</div></div>
+      </div>
+      </div>
+      <div id="ins-pane-weight" style="display:none;">
+      <!-- Per-category trend: its canvas must stay outside any card that re-renders its innerHTML -->
+      <div class="card" id="target-trend-card">
+        <div class="card-title" style="margin-bottom:8px;">เทรนด์ตามหมวด</div>
+        <div id="target-outlier-banner" style="display:none;"></div>
+        <select class="input-field" id="target-trend-select" onchange="renderTargetTrendChart()" style="margin-bottom:10px;">
+          <option value="weight">น้ำหนัก (กก.)</option>
+          <option value="bf">% Body Fat</option>
+          <option value="muscle">Skeletal Muscle %</option>
+          <option value="visceral">🫀 Visceral Fat</option>
+          <option value="bmi">BMI</option>
+          <option value="lean">🦾 Lean Mass (กก.)</option>
+        </select>
+        <div id="target-trend-empty" style="display:none;text-align:center;padding:16px 0;color:var(--text3);font-size:12px;">ยังไม่มีข้อมูลหมวดนี้พอ — บันทึกน้ำหนัก/Body Composition อย่างน้อย 2 ครั้งเพื่อดู trend</div>
+        <div id="target-trend-wrap" style="position:relative;height:180px;width:100%;">
+          <canvas id="targetTrendChart"></canvas>
+        </div>
+        <div id="target-trend-note" style="font-size:11px;color:var(--text3);margin-top:6px;text-align:center;">🟢 เส้นประ = เป้าหมายจาก Fitness Target</div>
+      </div>
+      <div class="card fold-full" id="wt-analyzer-card" style="margin:0 0 14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+          <div class="card-title" style="margin:0;">วิเคราะห์ Trend น้ำหนัก</div>
+          <button onclick="runWeightAnalysis()" style="padding:6px 14px;background:var(--blue);border:none;border-radius:20px;color:white;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.opacity='0.85'" onmouseout="this.style.opacity='1'">วิเคราะห์</button>
+        </div>
+        <div id="wt-analysis-result" style="min-height:40px;">
+          <div style="text-align:center;padding:16px 0;color:var(--text3);font-size:13px;">กด วิเคราะห์ เพื่อดู Diagnosis จาก data 14 วันล่าสุด</div>
+        </div>
+      </div>
+
+      </div>
+      <div id="ins-pane-behavior" style="display:none;">
       <div class="card fold-full" id="correlation-card" style="margin:0 0 14px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
           <div>
@@ -1590,25 +1666,6 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div id="correlation-body"><div style="text-align:center;padding:18px 0;color:var(--text3);font-size:12px;">กำลังวิเคราะห์...</div></div>
       </div>
 
-      <div class="card fold-full" id="wt-analyzer-card" style="margin:0 0 14px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-          <div class="card-title" style="margin:0;">วิเคราะห์ Trend น้ำหนัก</div>
-          <button onclick="runWeightAnalysis()" style="padding:6px 14px;background:var(--blue);border:none;border-radius:20px;color:white;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.2s;" onmouseover="this.style.opacity='0.85'" onmouseout="this.style.opacity='1'">วิเคราะห์</button>
-        </div>
-        <div id="wt-analysis-result" style="min-height:40px;">
-          <div style="text-align:center;padding:16px 0;color:var(--text3);font-size:13px;">กด วิเคราะห์ เพื่อดู Diagnosis จาก data 14 วันล่าสุด</div>
-        </div>
-      </div>
-
-      <div class="card fold-full" id="recovery-analysis-card" style="margin:0 0 14px;">
-        <div class="card-title" style="margin-bottom:10px;">วิเคราะห์ Recovery วันนี้</div>
-        <div style="font-size:11px;color:var(--text3);margin-bottom:10px;">ต้องบันทึก Sleep Data วันนี้ก่อน (แท็บ Sleep)</div>
-        <button id="morning-recovery-btn" onclick="generateMorningRecovery()" style="width:100%;padding:10px;background:var(--green);border:none;border-radius:12px;color:white;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.2s;" onmouseover="this.style.opacity='0.85'" onmouseout="this.style.opacity='1'">
-          <span>🌅</span><span>วิเคราะห์ Recovery วันนี้</span>
-        </button>
-        <div id="morning-recovery-result" style="display:none;margin-top:12px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:12px;"></div>
-      </div>
-
       <div class="card fold-full">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
           <div style="font-size:15px;font-weight:700;color:var(--text);">Behavior Insights</div>
@@ -1617,6 +1674,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div style="font-size:11px;color:var(--text3);margin-bottom:12px;">บันทึกพฤติกรรมแต่ละวัน (ใช่/ไม่) แล้วดูว่าส่งผลต่อ Sleep Score อย่างไร — ต้องมีอย่างน้อย 5 วัน "ใช่" และ 5 วัน "ไม่" ภายใน 90 วัน</div>
         <div id="behavior-today" style="margin-bottom:14px;"></div>
         <div id="behavior-insights-list"></div>
+      </div>
       </div>
     </div>
   </div><!-- end page-fitness -->
@@ -1752,11 +1810,11 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
       <div id="vp-summary" style="margin-top:10px;"></div>
     </div>
 
-    <!-- Weight Trend Analyzer moved to Fitness → Insights (alongside the other analysis/trend tools) -->
+    <!-- Weight Trend Analyzer moved to ฟิตเนส → วิเคราะห์ → น้ำหนัก (alongside the other analysis/trend tools) -->
     <div class="card" style="text-align:center;">
       <div class="card-title" style="margin:0 0 8px;">วิเคราะห์ Trend น้ำหนัก</div>
       <div style="font-size:12px;color:var(--text3);margin-bottom:12px;">Diagnosis + AI Deep-Dive แบบละเอียด</div>
-      <button class="btn-secondary" style="margin:0;" onclick="showPage('fitness');showFitnessTab('insights');">ไปที่ Insights</button>
+      <button class="btn-secondary" style="margin:0;" onclick="showPage('fitness');showFitnessTab('insights','weight');">ไปที่วิเคราะห์น้ำหนัก</button>
     </div>
 
     <!-- Log List -->
@@ -1850,7 +1908,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div class="input-group"><label class="input-label">โปรตีน (g)</label><input class="input-field" type="number" id="s-pro" placeholder="120" oninput="updateMacroKcalHint()"/></div>
       </div>
       <div class="input-row">
-        <div class="input-group"><label class="input-label">🍚 คาร์บ (g)</label><input class="input-field" type="number" id="s-crb" placeholder="200" oninput="updateMacroKcalHint()"/></div>
+        <div class="input-group"><label class="input-label">คาร์บ (g)</label><input class="input-field" type="number" id="s-crb" placeholder="200" oninput="updateMacroKcalHint()"/></div>
         <div class="input-group"><label class="input-label">ไขมัน (g)</label><input class="input-field" type="number" id="s-fat" placeholder="60" oninput="updateMacroKcalHint()"/></div>
       </div>
       <div id="s-macro-kcal-hint" style="font-size:11px;color:var(--text3);margin:-4px 0 10px;"></div>
@@ -6507,6 +6565,83 @@ function _dashDateShort(d) {
   catch(e) { return d; }
 }
 
+// A whole card that opens a page. Buttons inside it keep their own action.
+function openFromCard(e, page, tab) {
+  if (e.type === 'keydown' && e.key !== 'Enter') return;
+  if (e.target.closest('button,a')) return;
+  showPage(page);
+  if (tab) showFitnessTab(tab);
+  window.scrollTo(0, 0);
+}
+
+// ── What is still missing today, and one tap to ask for a menu ──
+var MACRO_GAP_PROTEIN_G = 20, MACRO_GAP_KCAL = 200, MACRO_GAP_EVENING_HOUR = 17;
+// Hour of the app's day, which runs to 04:00: 01:00 is hour 25.
+function dayHour() { var h = new Date().getHours(); return h < 4 ? h + 24 : h; }
+// eaten = GROSS intake (never net of burn: the goal already contains it), g = today's effective goal.
+function macroGap(mealCount, eaten, g, hour) {
+  if (!mealCount || !g || !(g.cal > 0)) return null;
+  var pro = Math.round((g.pro || 0) - eaten.pro), kcal = Math.round(g.cal - eaten.cal);
+  var lacksPro = pro >= MACRO_GAP_PROTEIN_G;
+  if (!lacksPro && !(hour >= MACRO_GAP_EVENING_HOUR && kcal >= MACRO_GAP_KCAL)) return null;
+  return { pro: lacksPro ? pro : 0, kcal: kcal, eatenCal: Math.round(eaten.cal), eatenPro: Math.round(eaten.pro), goalCal: Math.round(g.cal), goalPro: Math.round(g.pro || 0) };
+}
+function macroGapText(gap) {
+  return [gap.pro ? 'ขาดโปรตีน ' + gap.pro + 'g' : '', gap.kcal >= 0 ? 'เหลือ ' + gap.kcal + ' kcal' : 'เกินเป้า ' + -gap.kcal + ' kcal']
+    .filter(Boolean).join(' · ');
+}
+var _macroGap = null;
+function renderMacroGap(gap) {
+  _macroGap = gap;
+  var el = document.getElementById('macro-gap-btn');
+  if (!el) return;
+  el.style.display = gap ? '' : 'none';
+  if (gap) el.innerHTML = '<span>' + macroGapText(gap) + '</span><b>กินอะไรดี?</b>';
+}
+// Fills the chat box and leaves sending to the user.
+function askMacroGap() {
+  var gap = _macroGap;
+  if (!gap) return;
+  window.openChat();
+  var input = document.getElementById('chatInput');
+  input.value = 'วันนี้กินไปแล้ว ' + gap.eatenCal + ' kcal โปรตีน ' + gap.eatenPro + 'g จากเป้าวันนี้ ' + gap.goalCal + ' kcal โปรตีน ' + gap.goalPro + 'g (' +
+    macroGapText(gap) + ') มื้อต่อไปกินอะไรดี? ขอ 3 เมนูที่หาง่าย พร้อม kcal และโปรตีน ใช้ตัวเลขนี้ ไม่ต้องคิดเป้าใหม่';
+  window.chatAutoGrow(input);
+}
+
+// ── Consistency, last 28 days: 0–3 per day, and no streak to lose ──
+var CONSISTENCY_CAL_TOL = 0.10, CONSISTENCY_PRO_MIN = 0.90;
+function consistencyScore(d, goal) {
+  var calOk = d.meals > 0 && goal.cal > 0 && Math.abs(d.cal - goal.cal) <= goal.cal * CONSISTENCY_CAL_TOL;
+  var proOk = d.meals > 0 && goal.pro > 0 && d.pro >= goal.pro * CONSISTENCY_PRO_MIN;
+  return (calOk ? 1 : 0) + (proOk ? 1 : 0) + (d.slept || d.trained ? 1 : 0);
+}
+function renderConsistency() {
+  var card = document.getElementById('consistency-card');
+  if (!card) return;
+  var today = localDateStr(), byDate = {}, days = [];
+  for (var i = 27; i >= 0; i--) { var date = _shiftDateStr(today, -i); days.push(byDate[date] = { date: date, meals: 0, cal: 0, pro: 0 }); }
+  S.meals.forEach(function(m){ var d = byDate[m.date]; if (d) { d.meals++; d.cal += +m.calories || 0; d.pro += +m.protein || 0; } });
+  var workouts = FT.workouts.length ? FT.workouts : safeJSON('gd_workouts', []);
+  workouts.forEach(function(w){ if (byDate[w.date]) byDate[w.date].trained = true; });
+  safeJSON('gd_sleep_log', []).forEach(function(s){ if (byDate[s.date] && s.hours) byDate[s.date].slept = true; });
+  var good = 0, any = false;
+  var cells = days.map(function(d){
+    var n = consistencyScore(d, effectiveGoalForDay(d.date));
+    if (d.meals || d.trained || d.slept) any = true;
+    if (n >= 2) good++;
+    var label = _dashDateShort(d.date) + ' ทำได้ ' + n + ' จาก 3 ข้อ';
+    return '<i class="cs cs' + n + (d.date === today ? ' cs-today' : '') + '" title="' + label + '"></i>';
+  }).join('');
+  card.style.display = any ? '' : 'none';
+  if (!any) return;
+  var short = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+  var heads = days.slice(0, 7).map(function(d){ return '<span>' + short[new Date(d.date + 'T12:00:00').getDay()] + '</span>'; }).join('');
+  card.innerHTML = '<div class="cs-head"><div class="card-title" style="margin:0;">ความสม่ำเสมอ 28 วัน</div><span>ทำได้ 2 ข้อขึ้นไป <b>' + good + ' วัน</b></span></div>' +
+    '<div class="cs-grid" role="img" aria-label="28 วันล่าสุด ทำได้ 2 ข้อขึ้นไป ' + good + ' วัน">' + heads + cells + '</div>' +
+    '<div class="cs-foot"><span>แคลใกล้เป้า · โปรตีนถึง · นอนหรือซ้อม</span><span class="cs-key">0<i class="cs cs0"></i><i class="cs cs1"></i><i class="cs cs2"></i><i class="cs cs3"></i>3</span></div>';
+}
+
 function updateDash() {
   var viewDate = dashActiveDate();
   var isToday = (viewDate === localDateStr());
@@ -6600,6 +6735,8 @@ function updateDash() {
   if(meals.length===0){ dm.innerHTML='<div class="empty-state"><div class="empty-icon">🍽️</div><div class="empty-text">ยังไม่มีข้อมูลมื้ออาหาร</div><div class="empty-sub">ถ่ายรูปหรือพิมพ์ชื่อเพื่อเริ่มต้น</div><button onclick="showPage(\'analyze\')" style="margin-top:12px;padding:8px 20px;background:rgba(143,168,124,0.12);border:1px solid rgba(143,168,124,0.4);border-radius:20px;color:var(--accent);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;">วิเคราะห์อาหารแรก</button></div>'; }
   else { dm.innerHTML = meals.slice(-3).reverse().map(function(m){return mealHTML(m,false);}).join(''); }
 
+  renderMacroGap(isToday ? macroGap(meals.length, t, g, dayHour()) : null);
+  try { renderConsistency(); } catch(e){ console.error('renderConsistency failed:', e); }
   renderDashWeight(viewDate);
   if (typeof renderDashWater === 'function') renderDashWater(viewDate);
   renderDashEA(viewDate, isToday);
@@ -9747,6 +9884,7 @@ function updateFitnessUI() {
   document.getElementById('ft-total-burn').textContent = totalBurn;
   document.getElementById('ft-total-min').textContent = parseFloat(totalMin.toFixed(2));
   document.getElementById('ft-workout-count').textContent = ws.length;
+  document.getElementById('ft-total-steps').textContent = (+steps || 0).toLocaleString('en-US');
   // Step display
   var stepDisp = document.getElementById('ft-steps-kcal-display');
   if (stepDisp) stepDisp.textContent = stepCal + ' kcal';
@@ -9770,7 +9908,7 @@ function updateFitnessUI() {
   if (todayBtn) todayBtn.style.display = isToday ? 'none' : 'block';
   var el = document.getElementById('ft-today-list');
   if (ws.length === 0) {
-    el.innerHTML = '<div class="empty-state"><div class="empty-icon">🏃</div><div class="empty-text">ยังไม่มี workout '+(isToday?'วันนี้':'วันที่เลือก')+'</div><div class="empty-sub">เพิ่มการออกกำลังกายด้านบน</div></div>';
+    el.innerHTML = '<div class="empty-state"><div class="empty-icon">🏃</div><div class="empty-text">ยังไม่มี workout '+(isToday?'วันนี้':'วันที่เลือก')+'</div><div class="empty-sub">แตะ “เพิ่มการออกกำลังกาย” เพื่อบันทึก</div></div>';
   } else {
     el.innerHTML = [].concat(ws).reverse().map(function(w) {
       return '<div class="workout-item">'+
@@ -9838,22 +9976,20 @@ function renderWorkoutHistory() {
   }).join('');
 }
 
+function openFold(id) { var d = document.getElementById(id); if (d) d.open = true; }
+
 // Fitness sub-tabs
 var ftCharts = {};
-function showFitnessTab(tab) {
-  var allTabs = ['today','chart','strength','target','plan','sleep','insights'];
-  allTabs.forEach(function(t){
-    var contentEl = document.getElementById('ftab-content-'+t);
-    if (contentEl) contentEl.style.display = (t===tab) ? 'block' : 'none';
-  });
-  ['ftab-today','ftab-chart','ftab-strength','ftab-target','ftab-plan','ftab-sleep','ftab-insights'].forEach(function(id){
-    var btnEl = document.getElementById(id);
-    if (btnEl) btnEl.classList.toggle('active', id === 'ftab-'+tab);
+function showFitnessTab(tab, pane) {
+  // Names from before the seven tabs became five.
+  if (tab === 'chart') { tab = 'insights'; pane = 'week'; }
+  if (tab === 'target') { tab = 'insights'; pane = 'target'; }
+  ['today','plan','strength','sleep','insights'].forEach(function(t){
+    document.getElementById('ftab-content-'+t).style.display = (t===tab) ? 'block' : 'none';
+    document.getElementById('ftab-'+t).classList.toggle('active', t===tab);
   });
   if (tab === 'today') { if (typeof renderTodayPlanCard === 'function') renderTodayPlanCard(); }
-  if (tab === 'chart') { renderFitnessCharts(); renderTargetTrendChart(); }
   if (tab === 'strength') updateStrengthSelectOptions();
-  if (tab === 'target') { loadFitnessTarget(); renderTargetDashboard(); }
   if (tab === 'plan') { loadFitnessTarget(); loadSavedPlan(); renderProgressionOverview(); }
   if (tab === 'sleep') { loadSleepUI(); renderSleepTrendChart(); }
   if (tab === 'insights') {
@@ -9861,10 +9997,20 @@ function showFitnessTab(tab) {
     // this session — same fallback renderTargetDashboard() already uses, so the
     // weight-trend card here works standalone.
     if (typeof WT !== 'undefined' && !WT.log.length) WT.log = JSON.parse(localStorage.getItem('gd_weight')||'[]');
-    renderWeeklyReview();
-    renderCorrelations();
-    renderBehaviorInsights();
+    showInsightsPane(pane || 'week');
   }
+}
+
+// Each pane is drawn when it is shown: a chart drawn while hidden comes out with no size.
+function showInsightsPane(pane) {
+  ['week','target','weight','behavior'].forEach(function(p){
+    document.getElementById('ins-pane-'+p).style.display = (p===pane) ? 'block' : 'none';
+    document.getElementById('ins-tab-'+p).classList.toggle('active', p===pane);
+  });
+  if (pane === 'week') { renderWeeklyReview(); renderFitnessCharts(); }
+  if (pane === 'target') { loadFitnessTarget(); renderTargetDashboard(); }
+  if (pane === 'weight') renderTargetTrendChart();
+  if (pane === 'behavior') { renderCorrelations(); renderBehaviorInsights(); }
 }
 
 function renderFitnessCharts() {
@@ -11218,6 +11364,7 @@ function generatePlan() {
 
   document.getElementById('planBtn').disabled = true;
   document.getElementById('planLoading').style.display = 'block';
+  document.getElementById('planLoading').scrollIntoView({ behavior: 'smooth', block: 'center' });
   document.getElementById('planResult').innerHTML = '';
 
   // Profile values — use safe fallbacks
@@ -11378,10 +11525,35 @@ function generatePlan() {
 }
 
 var _planFullData = null;
+var _planDay = null;   // the day shown in the plan tab; null = today, 'all' = the whole week
+
+function planDayIsRest(day) {
+  return !day.exercises || day.exercises.length === 0 || !!(day.theme && day.theme.toLowerCase().includes('พัก'));
+}
+function selectPlanDay(day) { _planDay = day; renderPlanFiltered(); }
+function renderPlanDayStrip(plan, shown) {
+  var el = document.getElementById('plan-day-strip');
+  if (!el) return;
+  var today = PLAN_DAY_NAMES[appTodayWeekday()];
+  var short = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+  el.innerHTML = '<div class="plan-strip-days">' + [1,2,3,4,5,6,0].map(function(i){
+    var name = PLAN_DAY_NAMES[i], day = plan.days.find(function(d){ return d.day === name; });
+    var kind = !day ? 'ไม่มีแผน' : planDayIsRest(day) ? 'วันพัก' : 'วันซ้อม';
+    return '<button type="button" class="plan-strip-day' + (name === shown ? ' active' : '') + (name === today ? ' today' : '') + '" ' +
+      'aria-pressed="' + (name === shown) + '" aria-label="' + name + ' ' + kind + '" onclick="selectPlanDay(\'' + name + '\')">' + short[i] +
+      '<i class="' + (kind === 'วันซ้อม' ? 'train' : 'rest') + '"></i></button>';
+  }).join('') + '</div>' +
+  '<div class="plan-strip-foot"><span><i class="train"></i>วันซ้อม <i class="rest"></i>วันพัก</span>' +
+  (shown === 'all'
+    ? '<button type="button" class="link-btn" onclick="selectPlanDay(null)">ดูเฉพาะวันนี้</button>'
+    : '<button type="button" class="link-btn" onclick="selectPlanDay(\'all\')">ดูทั้งสัปดาห์</button>') + '</div>';
+  el.style.display = 'block';
+}
 function renderPlan(plan) {
   _planFullData = plan;
-  var filterRow = document.getElementById('plan-day-filter-row');
-  if (filterRow) filterRow.style.display = 'block';
+  // With a plan in hand the generator is the exception, not the first thing to scroll past.
+  var gen = document.getElementById('plan-generate-card');
+  if (gen) gen.open = false;
   var swapRow = document.getElementById('plan-swap-row');
   if (swapRow) swapRow.style.display = 'block';
   renderPlanFiltered();
@@ -11424,12 +11596,12 @@ function swapPlanDays() {
 function renderPlanFiltered() {
   var plan = _planFullData;
   if (!plan) return;
-  var filterEl = document.getElementById('plan-day-filter');
-  var filterVal = filterEl ? filterEl.value : 'all';
+  var filterVal = _planDay || PLAN_DAY_NAMES[appTodayWeekday()];
+  renderPlanDayStrip(plan, filterVal);
   var daysToShow = (filterVal === 'all') ? plan.days : plan.days.filter(function(d){ return d.day === filterVal; });
-  var html = '<div class="card" style="margin-bottom:14px;"><div style="font-size:13px;color:var(--text2);line-height:1.7;">'+plan.summary+'</div></div>';
+  var html = '';
   daysToShow.forEach(function(day){
-    var isRest = !day.exercises || day.exercises.length===0 || (day.theme&&day.theme.toLowerCase().includes('พัก'));
+    var isRest = planDayIsRest(day);
     html += '<div class="plan-day">'+
       '<div class="plan-day-hdr"><span class="plan-day-badge">'+day.day+'</span>'+
       '<span style="font-size:13px;font-weight:600;">'+day.theme+'</span></div>';
@@ -11474,6 +11646,7 @@ function renderPlanFiltered() {
     }
     html += '</div>';
   });
+  if (plan.summary) html += '<div class="card" style="margin-bottom:14px;"><div style="font-size:13px;color:var(--text2);line-height:1.7;">'+plan.summary+'</div></div>';
   // Sanitize once here — day/exercise names, notes, and the summary line all
   // come straight from the Gemini response, same treatment as renderDailySummary().
   document.getElementById('planResult').innerHTML = sanitizeHTML(html);
@@ -11503,8 +11676,7 @@ function renderTodayPlanCard() {
 
   document.getElementById('today-plan-badge').textContent = todayName;
   var body = document.getElementById('today-plan-body');
-  var isRest = !day.exercises || day.exercises.length === 0 ||
-               (day.theme && day.theme.toLowerCase().includes('พัก'));
+  var isRest = planDayIsRest(day);
 
   if (isRest) {
     body.innerHTML = '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">'+escapeHTML(day.theme||'Rest')+'</div>'+
@@ -11530,7 +11702,7 @@ function renderTodayPlanCard() {
       '<span style="font-size:12px;color:var(--accent);font-weight:700;white-space:nowrap;">~'+(ex.cal||0)+' kcal ›</span>'+
       '</button>';
   });
-  html += '</div>';
+  html += '</div><div style="font-size:11px;color:var(--text3);margin-top:8px;">แตะที่ท่าเพื่อบันทึก</div>';
   body.innerHTML = html;
   card.style.display = 'block';
 }
@@ -11555,6 +11727,8 @@ function fillFromPlanExercise(idx) {
       var selS = document.getElementById('presetSelect');
       if (selS) selS.value = 'ยกเวท';
       selectPresetFromDropdown('ยกเวท');
+      // The sheet adds the lift to the session, which is saved from the form behind it
+      openFold('add-workout-card');
       // Open the exercise sheet so user can log kg x reps
       openExSheet(matchId);
       showToast('เปิดท่า "'+ex.name+'" ('+(ex.sets||'?')+'×'+(ex.reps||'?')+') — กรอก kg/reps แล้วกดเพิ่มเข้า Session','info');
@@ -11578,6 +11752,7 @@ function fillFromPlanExercise(idx) {
   if (ex.cal) document.getElementById('ft-cal-burn').value = ex.cal;
   calcBurnPreview();
 
+  openFold('add-workout-card');
   var target = document.getElementById('add-workout-card');
   if (target && target.scrollIntoView) target.scrollIntoView({behavior:'smooth', block:'start'});
   showToast('กรอก "'+ex.name+'" ลงฟอร์มแล้ว — ตรวจเวลา/kcal แล้วกดบันทึก','info');
@@ -14333,6 +14508,7 @@ function _sleepImportSetVal(id, val, label, filled, notFound) {
   filled.push(label);
 }
 function _sleepImportShowMsg(text, kind) {
+  if (kind !== 'info') openFold('sleep-form-fold');   // what was read has to be checked, or typed instead
   var el = document.getElementById('sleep-import-result');
   if (!el) return;
   el.style.display = 'block';
@@ -14435,6 +14611,10 @@ function getSleepLogEntryForDate(dateStr) {
   return null;
 }
 function onSleepDateChange(dateStr) {
+  _onSleepDateChange(dateStr);
+  foldSleepForm();
+}
+function _onSleepDateChange(dateStr) {
   var today=localDateStr();
   var dateEl=document.getElementById('sleep-date');
   if(dateEl && dateStr) dateEl.value=dateStr;
@@ -14473,6 +14653,10 @@ function onSleepDateChange(dateStr) {
   }
 }
 function loadSleepUI() {
+  _loadSleepUI();
+  foldSleepForm();
+}
+function _loadSleepUI() {
   var d=S.sleepData, today=localDateStr();
   // Set date picker to today on init
   var dateEl=document.getElementById('sleep-date');
@@ -15487,11 +15671,17 @@ function isWeightStalled(log, today) {
   if ((new Date(dates[dates.length - 1] + 'T12:00:00') - new Date(dates[0] + 'T12:00:00')) / 864e5 < 11) return false;
   return Math.abs(weeklyWeightSlope(rows)) < 0.1;
 }
+// Tonight's bedtime, for the sleep summary and the phone's reminder. Needs last night's wake time.
+function tonightBedtime(night, today) {
+  if (!night || night.date !== today || !night.wakeTime) return null;
+  return computeGradualBedtimeTarget(night.wakeTime, today, computeSleepOpportunityHours(today), night.bedtime);
+}
+
 function buildNotifyPlan() {
   var today = localDateStr(), goal = getEffectiveGoalToday() || {};
   var night = safeJSON('gd_sleep_log', []).find(function(s){ return s.date === today; });
   // The same call as the sleep card, so both show one bedtime.
-  var bed = night && night.wakeTime ? computeGradualBedtimeTarget(night.wakeTime, today, computeSleepOpportunityHours(today), night.bedtime) : null;
+  var bed = tonightBedtime(night, today);
   var mode = normalizeGoalMode((S.profile || {}).goalType);
   var comps = safeJSON('gd_body_comp_logs', []).map(function(r){ return r.date; }).filter(Boolean).sort();
   return { v: 1, date: today, cal: Math.round(goal.cal || 0), pro: Math.round(goal.pro || 0), bedtime: bed ? bed.hhmm : null,
@@ -15917,10 +16107,48 @@ function renderDailyCheckin() {
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">' + tiles + '</div>';
 }
 
+// The latest night in one card, above the details.
+function renderSleepSummary() {
+  var card = document.getElementById('sleep-summary-card');
+  if (!card) return;
+  var today = localDateStr();
+  var n = safeJSON('gd_sleep_log', []).filter(function(e){ return e && e.date && e.date <= today && e.hours; })
+    .sort(function(a,b){ return a.date < b.date ? 1 : -1; })[0];
+  var isToday = !!n && n.date === today;
+  var add = '<button type="button" class="btn-secondary" style="margin-top:12px;" onclick="openSleepForm()">กรอกการนอนคืนที่ผ่านมา</button>';
+  if (!n) {
+    card.innerHTML = '<div class="card-title" style="margin-bottom:6px;">คืนล่าสุด</div><div style="font-size:13px;color:var(--text2);">ยังไม่มีข้อมูลการนอน</div>' + add;
+    return;
+  }
+  var bed = tonightBedtime(n, today);
+  function cell(label, value, note) {
+    return '<div><span>' + label + '</span><b>' + value + '</b>' + (note ? '<span>' + note + '</span>' : '') + '</div>';
+  }
+  card.innerHTML = '<div class="card-title" style="margin-bottom:10px;">' + (isToday ? 'คืนที่ผ่านมา' : 'คืนล่าสุด · ' + _dashDateShort(n.date)) + '</div>' +
+    '<div class="sleep-sum">' +
+      cell('Sleep Score', n.sleepScore != null ? Math.round(n.sleepScore) : '—') +
+      cell('นอนจริง', hoursMinutes(n.hours)) +
+      cell('เข้านอนคืนนี้', bed ? bed.hhmm : '—', bed ? '' : isToday ? 'ใส่เวลาตื่นก่อน' : 'รอข้อมูลคืนที่ผ่านมา') +
+      cell('RHR / HRV', (n.rhr || '—') + ' / ' + (n.hrv || '—'), 'bpm / ms') +
+    '</div>' + (isToday ? '' : add);
+}
+function openSleepForm() {
+  onSleepDateChange(localDateStr());
+  openFold('sleep-form-fold');
+  document.getElementById('sleep-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// The twelve fields stay folded once the chosen night has data.
+function foldSleepForm() {
+  var el = document.getElementById('sleep-date');
+  var night = getSleepLogEntryForDate((el && el.value) || localDateStr());
+  document.getElementById('sleep-form-fold').open = !(night && night.hours);
+}
+
 // ── Sleep trend chart (Sleep tab) — last 14 nights: hours slept (bars) +
 // Sleep Score (line), reusing the same gd_sleep_log the Insights correlations use.
 var _sleepTrendChart = null;
 function renderSleepTrendChart() {
+  try { renderSleepSummary(); } catch(e) { console.error('sleep summary failed:', e); }
   try { renderDailyCheckin(); } catch(e) { console.error('daily check-in failed:', e); }
   var emptyEl = document.getElementById('sleep-trend-empty');
   var wrapEl = document.getElementById('sleep-trend-wrap');

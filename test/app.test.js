@@ -12,7 +12,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { launch, openApp, errorsFor, openWeightAnalysis } = require('./helpers/browser');
+const { launch, openApp, reopen, errorsFor, openWeightAnalysis } = require('./helpers/browser');
 const { buildSeed, dateBack } = require('./fixtures/seed');
 
 let browser;
@@ -124,7 +124,7 @@ test('editing the Fitness Target changes the analysis, and survives a reload', a
 
   // The reported symptom was specifically "changed it, hit refresh, nothing moved" — the
   // analysis card is cached per calendar day, so only a real reload reproduces it.
-  await page.reload({ waitUntil: 'load' });
+  await reopen(page);
   await page.waitForTimeout(1800);
   assert.strictEqual(await targetInAnalysis(), 66, 'the new target survives a full page reload');
 
@@ -1512,7 +1512,7 @@ test('reopening the app costs no AI call and keeps the AI results, even when the
   const first = await open();
   assert.deepStrictEqual([first.onOpen, first.afterEdit, first.shown], [1, 0, true], 'written once');
   for (let i = 0; i < 2; i++) {
-    await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(500);
+    await reopen(page); await page.waitForTimeout(500);
     assert.deepStrictEqual(await open(), { onOpen: 0, kept: true, afterEdit: 0, shown: true });
   }
   const refreshed = await page.evaluate(async () => {
@@ -1521,5 +1521,147 @@ test('reopening the app costs no AI call and keeps the AI results, even when the
   });
   assert.strictEqual(refreshed, 1, 'the refresh button still asks again');
   await noErrors(page, 'reopening');
+  await page.close();
+});
+
+test('the five fitness tabs and four analysis panes, with the old tab names still working', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(() => {
+    showPage('fitness');
+    const seen = () => [
+      [...document.querySelectorAll('[id^="ftab-content-"]')].filter((e) => e.style.display !== 'none').map((e) => e.id.replace('ftab-content-', '')).join(),
+      document.querySelector('.tab-pill[id^="ftab-"].active').id.replace('ftab-', ''),
+      [...document.querySelectorAll('[id^="ins-pane-"]')].filter((e) => e.style.display !== 'none').map((e) => e.id.replace('ins-pane-', '')).join(),
+    ].join('/');
+    const out = {};
+    for (const t of ['today', 'plan', 'strength', 'sleep']) { showFitnessTab(t); out[t] = seen().split('/').slice(0, 2).join('/'); }
+    for (const t of ['chart', 'target', 'insights']) { showFitnessTab(t); out[t] = seen(); }
+    showFitnessTab('insights', 'weight'); out.weight = seen();
+    showInsightsPane('behavior'); out.behavior = seen();
+    const inside = (id) => { const p = document.getElementById(id).closest('[id^="ins-pane-"],[id^="ftab-content-"]'); return p.id; };
+    out.where = ['ftChartCombined', 'ftChartNet', 'targetTrendChart', 'ft-target-dashboard', 'recovery-analysis-card', 'polar-card', 'daily-checkin-card'].map(inside);
+    return out;
+  });
+  assert.deepStrictEqual(r, {
+    today: 'today/today', plan: 'plan/plan', strength: 'strength/strength', sleep: 'sleep/sleep',
+    chart: 'insights/insights/week', target: 'insights/insights/target', insights: 'insights/insights/week',
+    weight: 'insights/insights/weight', behavior: 'insights/insights/behavior',
+    where: ['ins-pane-week', 'ins-pane-week', 'ins-pane-weight', 'ins-pane-target', 'ftab-content-sleep', 'ftab-content-sleep', 'ftab-content-sleep'],
+  });
+  // Tabs and header stay on screen, with nothing to swipe, on every width the app is used at.
+  for (const width of [360, 430, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    const fit = await page.evaluate(() => {
+      const row = document.querySelector('.tab-fit');
+      const btns = [...document.querySelectorAll('.hdr-btn')].map((b) => b.getBoundingClientRect());
+      return { swipe: row.scrollWidth > row.clientWidth, cut: [...document.querySelectorAll('.tab-fit button,.seg-row button')].filter((b) => b.offsetParent && b.scrollWidth > b.clientWidth).length,
+        small: btns.filter((b) => b.width < 44 || b.height < 44 || b.right > innerWidth).length, logo: document.querySelector('.logo-icon').getBoundingClientRect().left >= 0,
+        wide: document.documentElement.scrollWidth > innerWidth };
+    });
+    assert.deepStrictEqual(fit, { swipe: false, cut: 0, small: 0, logo: true, wide: false }, width + 'px');
+  }
+  // The largest text on the narrowest phone: Settings, where it is turned down again, stays reachable.
+  await page.setViewportSize({ width: 360, height: 800 });
+  const big = await page.evaluate(() => {
+    document.documentElement.style.zoom = Math.max(...TEXT_SCALE_LEVELS) + '%';
+    const head = document.querySelector('.header').getBoundingClientRect(), last = [...document.querySelectorAll('.hdr-btn')].pop().getBoundingClientRect();
+    return { inside: last.right <= head.right, cut: [...document.querySelectorAll('.tab-fit button,.seg-row button')].filter((b) => b.offsetParent && b.scrollWidth > b.clientWidth).map((b) => b.textContent) };
+  });
+  assert.deepStrictEqual(big, { inside: true, cut: [] });
+  await noErrors(page, 'fitness tabs');
+  await page.close();
+});
+
+test('the plan tab opens on today, switches day in one tap, and today\'s plan still opens the exercise sheet', async () => {
+  const names = ['วันอาทิตย์', 'วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์', 'วันเสาร์'];
+  const today = new Date(dateBack(0) + 'T12:00:00').getDay();
+  const rest = (today + 1) % 7;
+  const days = names.map((day, i) => (i === rest ? { day, theme: 'พัก', exercises: [] }
+    : { day, theme: 'Lift ' + i, exercises: [{ name: 'Bench Press', sets: 3, reps: '8', intensity: 'RIR 2', cal: 90 }] }));
+  const page = await openApp(browser, Object.assign(buildSeed(), { gd_workout_plan: { savedAt: '2026-01-01T00:00:00Z', plan: { summary: 'S', days } } }));
+  const r = await page.evaluate((restName) => {
+    window.FB_OK = false; window.FB = null;
+    showPage('fitness'); showFitnessTab('plan');
+    const shown = () => [...document.querySelectorAll('#planResult .plan-day-badge')].map((e) => e.textContent);
+    const strip = () => [...document.querySelectorAll('.plan-strip-day')];
+    const out = { first: shown(), order: strip().map((b) => b.textContent).join(' '), rests: strip().filter((b) => b.querySelector('.rest')).length };
+    strip().find((b) => b.getAttribute('aria-label').startsWith(restName)).click();
+    out.tapped = shown(); out.active = strip().filter((b) => b.classList.contains('active')).length;
+    selectPlanDay('all'); out.all = shown().length;
+    showFitnessTab('today');
+    const form = document.getElementById('add-workout-card');
+    out.folded = !form.open;
+    document.querySelector('#today-plan-body button').click();
+    out.sheet = document.getElementById('ex-sheet-overlay').classList.contains('open') || getComputedStyle(document.getElementById('ex-sheet-overlay')).display !== 'none';
+    out.opened = form.open;
+    return out;
+  }, names[rest]);
+  assert.deepStrictEqual(r, { first: [names[today]], order: 'จ อ พ พฤ ศ ส อา', rests: 1, tapped: [names[rest]], active: 1, all: 7, folded: true, sheet: true, opened: true });
+  await noErrors(page, 'plan day strip');
+  await page.close();
+});
+
+test('the sleep form folds once the night has data, and the summary shows the reminder\'s bedtime', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate((missing) => {
+    window.FB_OK = false; window.FB = null;
+    const fold = document.getElementById('sleep-form-fold'), sum = document.getElementById('sleep-summary-card'), out = {};
+    showPage('fitness'); showFitnessTab('sleep');
+    out.withData = fold.open;
+    const bed = buildNotifyPlan().bedtime;
+    out.bed = !!bed && sum.textContent.includes(bed);
+    onSleepDateChange(missing); out.emptyNight = fold.open;
+    onSleepDateChange(localDateStr()); out.back = fold.open;
+    // No night yet today: the form is open and the card says whose night it shows.
+    localStorage.setItem('gd_sleep_log', JSON.stringify(safeJSON('gd_sleep_log', []).filter((s) => s.date !== localDateStr())));
+    S.sleepData = null;
+    showFitnessTab('sleep');
+    out.noToday = [fold.open, sum.textContent.includes('คืนล่าสุด'), sum.textContent.includes('รอข้อมูลคืนที่ผ่านมา')];
+    return out;
+  }, dateBack(60));
+  assert.deepStrictEqual(r, { withData: false, bed: true, emptyNight: true, back: false, noToday: [true, true, true] });
+  await noErrors(page, 'sleep tab');
+  await page.close();
+});
+
+test('"what should I eat" quotes the dashboard\'s goal and fills the chat without sending', async () => {
+  const seed = buildSeed();
+  seed.gd_meals = seed.gd_meals.filter((m) => m.date !== dateBack(0) || m.label === 'มื้อเช้า');
+  const page = await openApp(browser, seed);
+  const r = await page.evaluate(() => {
+    let sent = 0; window.sendChatMessage = () => { sent++; };
+    updateDash();
+    const btn = document.getElementById('macro-gap-btn'), g = getEffectiveGoalToday();
+    const out = { shown: btn.style.display !== 'none', pro: btn.textContent.includes('ขาดโปรตีน ' + Math.round(g.pro - 42) + 'g'), left: btn.textContent.includes('เหลือ ' + Math.round(g.cal - 620) + ' kcal') };
+    btn.click();
+    const text = document.getElementById('chatInput').value;
+    out.asked = text.includes('เป้าวันนี้ ' + g.cal + ' kcal') && text.includes('620 kcal');
+    out.open = document.getElementById('chatOverlay').classList.contains('open');
+    out.sent = sent;
+    closeChat();
+    // Another day has nothing left to eat, and a day without a meal has nothing to go on.
+    DASH_DATE = _shiftDateStr(localDateStr(), -1); updateDash();
+    out.past = btn.style.display === 'none';
+    DASH_DATE = null; S.meals = S.meals.filter((m) => m.date !== localDateStr()); updateDash();
+    out.noMeal = btn.style.display === 'none';
+    return out;
+  });
+  assert.deepStrictEqual(r, { shown: true, pro: true, left: true, asked: true, open: true, sent: 0, past: true, noMeal: true });
+  await noErrors(page, 'macro gap');
+  await page.close();
+});
+
+test('the weight and recovery cards open their pages, and the 28-day grid is drawn', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(() => {
+    const at = () => document.querySelector('.page.active').id + '/' + document.querySelector('[id^="ftab-"].active').id;
+    const out = { cells: document.querySelectorAll('.cs-grid .cs').length, today: document.querySelectorAll('.cs-today').length };
+    document.getElementById('dash-weight-result').click(); out.weight = at().split('/')[0];
+    showPage('dashboard');
+    document.getElementById('dash-recovery-result').click(); out.sleep = at();
+    return out;
+  });
+  assert.deepStrictEqual(r, { cells: 28, today: 1, weight: 'page-weight', sleep: 'page-fitness/ftab-sleep' });
+  await noErrors(page, 'dashboard cards');
   await page.close();
 });
