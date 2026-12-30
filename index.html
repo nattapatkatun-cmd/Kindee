@@ -15639,7 +15639,7 @@ function computeDailyCheckin(log, forDate, debtOf) {
     var prev = series.slice(0, -1).filter(function(v){ return v != null; });
     var avg = prev.length >= CHECKIN_MIN_NIGHTS ? prev.reduce(function(a,b){ return a + b; }, 0) / prev.length : null;
     var value = series[series.length - 1];
-    var p = Math.pow(10, dec);
+    var p = unit === 'ชม.' ? 60 : Math.pow(10, dec);   // hours are shown to the minute
     // Difference of the two numbers as displayed, so the row always adds up on screen.
     var diff = value != null && avg != null ? (Math.round(value * p) - Math.round(avg * p)) / p : null;
     return { key: key, label: label, unit: unit, dec: dec, better: better, value: value, avg: avg, diff: diff, series: series };
@@ -15672,7 +15672,7 @@ var CHECKIN_ICONS = {
   respRate: 'M2 8h10a2.5 2.5 0 1 0-2.5-2.5M2 12h13a2.5 2.5 0 1 1-2.5 2.5',
   strain: 'M2 10h4l2-5 4 10 2-5h4'
 };
-var CHECKIN_UNITS = { hours:'ชม.', debt:'ชม.', nightHR:'bpm', efficiency:'%', respRate:'/นาที', strain:'' };
+var CHECKIN_UNITS = { hours:'', debt:'', nightHR:'bpm', efficiency:'%', respRate:'/นาที', strain:'' };
 
 // How a change reads. A metric with a direction is better or worse (worse by a quarter of the
 // average or more is "bad"); breathing rate and strain have none, so they stay neutral.
@@ -15689,6 +15689,11 @@ function checkinVerdict(m) {
   return { word: 'แย่ลง', tone: size >= 0.25 ? 'bad' : 'warn', size: size };
 }
 
+function hoursMinutes(hours) {
+  var min = Math.round(hours * 60), h = Math.floor(min / 60);
+  return (h ? h + ' ชม. ' : '') + min % 60 + ' นาที';
+}
+
 function renderDailyCheckin() {
   var card = document.getElementById('daily-checkin-card');
   if (!card) return;
@@ -15697,8 +15702,9 @@ function renderDailyCheckin() {
   card.style.display = c ? 'flex' : 'none';
   if (!c) return;
   var by = {}; c.metrics.forEach(function(m){ by[m.key] = m; });
-  function fmt(v, m) { return v == null ? '—' : v.toFixed(m ? m.dec : 0); }
-  function signed(m) { return (m.diff > 0 ? '+' : m.diff < 0 ? '−' : '') + Math.abs(m.diff).toFixed(m.dec); }
+  function fmt(v, m) { return v == null ? '—' : m && m.unit === 'ชม.' ? hoursMinutes(v) : v.toFixed(m ? m.dec : 0); }
+  function signed(m) { return (m.diff > 0 ? '+' : m.diff < 0 ? '−' : '') + fmt(Math.abs(m.diff), m); }
+  function small(text) { return text.replace(/ (ชม\.|นาที)/g, ' <span style="font-size:13px;">$1</span>'); }
   function dayLabel(d, opt) { return new Date(d + 'T12:00:00').toLocaleDateString('th-TH', opt); }
   function change(m) {
     var v = checkinVerdict(m);
@@ -15728,7 +15734,7 @@ function renderDailyCheckin() {
     var label = { hours:'ชั่วโมงนอน', debt:'หนี้การนอน', nightHR:'ชีพจรขณะหลับ', efficiency:'Efficiency', respRate:'อัตราหายใจ', strain:'Cardio Strain' }[key];
     return '<div data-metric="' + key + '" class="ck-box">' +
       '<div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="var(--text2)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="' + CHECKIN_ICONS[key] + '"></path></svg>' + label + '</div>' +
-      '<div style="font-size:26px;font-weight:700;line-height:1.4;">' + fmt(m && m.value, m) + ' <span style="font-size:13px;">' + (m && m.value != null ? CHECKIN_UNITS[key] : '') + '</span></div>' +
+      '<div style="font-size:26px;font-weight:700;line-height:1.4;">' + small(fmt(m && m.value, m)) + ' <span style="font-size:13px;">' + (m && m.value != null ? CHECKIN_UNITS[key] : '') + '</span></div>' +
       '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:6px;font-size:12px;">' + (change(m) || '<span></span>') + '<span style="color:var(--text2);">' + avgText(m) + '</span></div></div>';
   }).join('');
 
@@ -15765,8 +15771,8 @@ function renderDailyCheckin() {
       '<div class="ck-warn" style="font-size:14px;font-weight:700;margin-bottom:6px;">⚠️ เปลี่ยนไปในทางที่ควรระวัง</div>' +
       '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;">' +
       warnings.map(function(x){
-        return '<div><div style="font-size:13px;">' + x.m.label + '</div><div style="font-size:21px;font-weight:700;line-height:1.3;">' + fmt(x.m.value, x.m) +
-          ' <span class="ck-' + x.v.tone + '" style="font-size:15px;">' + signed(x.m) + '</span></div></div>';
+        return '<div><div style="font-size:13px;">' + x.m.label + '</div><div style="font-size:21px;font-weight:700;line-height:1.3;">' + small(fmt(x.m.value, x.m)) +
+          ' <span class="ck-' + x.v.tone + '" style="font-size:15px;display:inline-block;">' + signed(x.m) + '</span></div></div>';
       }).join('') + '</div></div>' : '') +
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">' + tiles + '</div>';
 }
