@@ -29,10 +29,28 @@ class PhoneApp : Application() {
     val reader by lazy { HealthReader(this) }
     val sync by lazy { Sync(this, reader, ::upload) }
     val alerts by lazy { Alerts(this) }
+    val drinks by lazy { Drinks(this) }
     val updates by lazy { Updates(this) }
     val updateError = MutableStateFlow<String?>(null)
     private val one = Mutex()
     private val reminding = Mutex()
+    private val drinking = Mutex()
+
+    /** Sends the water logged from a reminder. False when it should be tried again later. */
+    suspend fun sendDrinks(): Boolean = drinking.withLock {
+        val uid = (if (configured) FirebaseAuth.getInstance().currentUser?.uid else null) ?: return true
+        try {
+            drinks.send { e -> withTimeout(20_000) { FirebaseFirestore.getInstance().document("users/$uid/waterEvents/${e.id}").set(e.toDoc()).await() } }
+            true
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Kindee", "drinks", e)
+            "PERMISSION_DENIED" in e.message.orEmpty()
+        }
+    }
 
     /** False when it should be tried again later. */
     suspend fun remind(): Boolean = reminding.withLock {
@@ -83,10 +101,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val app = applicationContext as PhoneApp
         app.updates.look(every = 12 * 60 * 60 * 1000L)?.let { if (app.updates.isNews(it)) app.alerts.showUpdate(it.name) }
+        val drunk = app.sendDrinks()   // before the reminders, which count them
         val synced = !HealthReader.available(app) || BACKGROUND !in app.reader.granted() || app.runSync()
         // After the sync, for what it has just brought. This also sets the alarm again after a restart.
         val reminded = app.remind()
-        return if (synced && reminded) Result.success() else Result.retry()
+        return if (drunk && synced && reminded) Result.success() else Result.retry()
     }
 
     companion object {

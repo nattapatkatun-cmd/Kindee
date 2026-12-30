@@ -1,0 +1,3 @@
+{ "WATER": "dashboard", "WEIGHT": "weight", "BED": "fitness-sleep", "MEAL": "analyze", "PROTEIN": "dashboard",
+  "CALORIES": "dashboard", "WORKOUT": "fitness-today", "STEPS": "fitness-today", "RECOVERY": "fitness-sleep",
+  "RHR": "fitness-sleep", "STALL": "weight", "WEEKLY": "fitness-insights", "BODYCOMP": "weight" }

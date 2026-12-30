@@ -21,6 +21,7 @@ import kindee.core.Notice
 import kindee.core.Reminders
 import kindee.core.Rule
 import kindee.core.appDay
+import kindee.core.page
 import kindee.core.parseNotifyPlan
 import org.json.JSONObject
 
@@ -75,21 +76,31 @@ class Alerts(private val context: Context, private val zone: ZoneId = ZoneId.sys
         context, 0, Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun show(n: Notice) = post(n.rule.ordinal + 1, "reminders", "เตือนจากกินดี", n.title, n.text, sync = n.rule == Rule.SYNC)
+    private fun show(n: Notice) = post(n.rule.ordinal + 1, REMINDERS, n.title, n.text, n.rule.page) {
+        if (n.rule == Rule.WATER) WaterReceiver.buttons(context, n.rule.ordinal + 1).forEach { (ml, tap) -> addAction(0, "+$ml ml", tap) }
+    }
 
-    fun showUpdate(version: String) = post(100, "updates", "เวอร์ชันใหม่", "กินดีมีเวอร์ชันใหม่ $version", "แตะเพื่ออัปเดต", sync = true)
+    fun showUpdate(version: String) = post(100, "updates" to "เวอร์ชันใหม่", "กินดีมีเวอร์ชันใหม่ $version", "แตะเพื่ออัปเดต", page = null)
 
-    private fun post(id: Int, channel: String, channelName: String, title: String, text: String, sync: Boolean) {
+    /** The user asked for it, so it is not one of the day's reminders and nothing is remembered. */
+    fun showTest() = post(101, REMINDERS, "ทดสอบแจ้งเตือน", "ถ้าเห็นข้อความนี้ การเตือนจากกินดีใช้งานได้", "dashboard")
+
+    /** `page` is a page of Kindee (Rule.page), or null for this app's own screen. */
+    private fun post(id: Int, channelOf: Pair<String, String>, title: String, text: String, page: String?, more: NotificationCompat.Builder.() -> Unit = {}) {
+        val (channel, channelName) = channelOf
         manager.createNotificationChannel(NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
-        val open = Intent(context, if (sync) MainActivity::class.java else KindeeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = if (page == null) Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else KindeeActivity.at(context, page)
         manager.notify(id, NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title).setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(context, if (sync) 1 else 0, open, PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(PendingIntent.getActivity(context, if (page == null) 1 else 0, open, PendingIntent.FLAG_IMMUTABLE))
+            .apply(more)
             .build())
     }
+
+    private companion object { val REMINDERS = "reminders" to "เตือนจากกินดี" }
 }
 
 class ReminderReceiver : BroadcastReceiver() {
@@ -97,7 +108,11 @@ class ReminderReceiver : BroadcastReceiver() {
 }
 
 class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork() = if ((applicationContext as PhoneApp).remind()) Result.success() else Result.retry()
+    override suspend fun doWork(): Result {
+        val app = applicationContext as PhoneApp
+        app.sendDrinks()   // first, so that they count. It has a worker of its own to try again.
+        return if (app.remind()) Result.success() else Result.retry()
+    }
 
     companion object {
         /** Expedited, or a sleeping phone would run it hours later. */

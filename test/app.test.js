@@ -1134,6 +1134,38 @@ const watchFBSource = fakeFBSource + `
     return new Proxy({}, { get: function(_, k){ return own[k] || base[k]; } });
   };`;
 
+test('a reminder opens its page, once, and leaves Polar\'s query alone', async () => {
+  const links = require('./fixtures/watch/links.json');
+  const page = await openApp(browser, buildSeed());
+  const where = () => page.evaluate(() => {
+    const shown = document.querySelector('.page.active').id.replace('page-', '');
+    const tab = document.querySelector('[id^="ftab-"].active').id.replace('ftab-', '');
+    return { at: shown === 'fitness' ? shown + '-' + tab : shown, hash: location.hash, search: location.search };
+  });
+
+  // Kindee already open, with the chat in front and the dashboard on a past day.
+  await page.evaluate(() => { window.__same = true; DASH_DATE = '2020-01-01'; openChat(); });
+  for (const go of new Set(Object.values(links))) {
+    await page.evaluate((g) => { location.hash = 'go=' + g; }, go);
+    await page.waitForFunction(() => location.hash === '');
+    assert.deepStrictEqual(await where(), { at: go, hash: '', search: '' });
+  }
+  assert.deepStrictEqual(await page.evaluate(() => [window.__same, DASH_DATE, document.getElementById('chatOverlay').classList.contains('open')]),
+    [true, null, false], 'without loading again, today, and with nothing in front');
+  await page.evaluate(() => { showPage('log'); location.hash = 'go=constructor'; });
+  await page.waitForFunction(() => location.hash === '');
+  assert.strictEqual((await where()).at, 'log', 'an unknown page changes nothing');
+
+  // Opened by the reminder.
+  const base = page.url().split(/[?#]/)[0];
+  await page.goto(base + '?code=abc&state=polar-x#go=fitness-sleep', { waitUntil: 'load' });
+  assert.deepStrictEqual(await where(), { at: 'fitness-sleep', hash: '', search: '?code=abc&state=polar-x' });
+  await page.reload({ waitUntil: 'load' });
+  assert.strictEqual((await where()).at, 'dashboard', 'a refresh does not repeat it');
+  await noErrors(page, 'deep links');
+  await page.close();
+});
+
 test('water from the watch and the phone adds up, on top of the old daily total', async () => {
   const page = await openApp(browser, buildSeed());
   const r = await page.evaluate(async (src) => {
