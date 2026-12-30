@@ -57,7 +57,7 @@ data class LoggedMeal(val minute: Int, val kcal: Double, val protein: Double)
 /** Today as the server has it. Null = unknown, which is never treated as "not done". */
 data class Facts(
     val plan: NotifyPlan? = null,
-    val waterMl: Int = 0, val waterGoalMl: Int? = null,
+    val waterMl: Int = 0, val waterGoalMl: Int? = null, val waterIds: Set<String> = emptySet(),
     val meals: List<LoggedMeal> = emptyList(),
     val weighed: Boolean = false,
     val workout: String? = null, val trained: Boolean = false,

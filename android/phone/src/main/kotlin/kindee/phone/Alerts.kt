@@ -17,6 +17,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.time.LocalDate
 import java.time.ZoneId
+import kindee.core.Facts
 import kindee.core.Notice
 import kindee.core.Reminders
 import kindee.core.Rule
@@ -50,12 +51,14 @@ class Alerts(private val context: Context, private val zone: ZoneId = ZoneId.sys
         context.getSystemService(AlarmManager::class.java).cancel(alarm())
     }
 
-    suspend fun check(cloud: Cloud, now: Long = System.currentTimeMillis(), steps: suspend () -> Pair<Int, Int>? = { null }) {
+    /** `onFacts` gets what was read, so that the widget need not read it again. */
+    suspend fun check(cloud: Cloud, now: Long = System.currentTimeMillis(), steps: suspend () -> Pair<Int, Int>? = { null }, onFacts: suspend (Facts) -> Unit = {}) {
         if (!allowed() || settings().none { it.on }) return
         val planText = cloud.setting("notifyPlan")
         state.edit { putString("plan", planText) }
         arm(now)   // before the rest, which may fail
         val facts = loadFacts(cloud, parseNotifyPlan(planText), now, if (isOn(Rule.STEPS)) steps() else null, zone)
+        onFacts(facts)
         val today = appDay(now, zone)
         val said = JSONObject(state.getString("sent", null) ?: "{}").let { o -> o.keys().asSequence().associateWith { LocalDate.parse(o.getString(it)) } }
         val due = reminders().due(now, facts, said)
@@ -111,7 +114,9 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val app = applicationContext as PhoneApp
         app.sendDrinks()   // first, so that they count. It has a worker of its own to try again.
-        return if (app.remind()) Result.success() else Result.retry()
+        val reminded = app.remind()
+        KindeeWidget.redraw(app)
+        return if (reminded) Result.success() else Result.retry()
     }
 
     companion object {

@@ -1665,3 +1665,93 @@ test('the weight and recovery cards open their pages, and the 28-day grid is dra
   await noErrors(page, 'dashboard cards');
   await page.close();
 });
+
+test('a scanned label asks how many servings, then saves in one tap', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async () => {
+    const wait = () => new Promise((res) => setTimeout(res, 50));
+    const shown = (id) => getComputedStyle(document.getElementById(id)).display !== 'none';
+    window.aiAvailable = () => true;
+    let answer, body, finish;
+    window.geminiCall = (k, b) => { body = b; return new Promise((res) => { finish = () => res({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }); }); };
+    const scan = async (a) => { answer = a; scanLabel('data:image/jpeg;base64,/9j/AAAA'); const loading = shown('loadingDiv'); finish(); await wait(); return loading; };
+    showPage('analyze');
+    const out = {};
+    out.loading = await scan({ found: true, foodName: 'นมถั่วเหลือง', basis: 'serving', servingText: '1 กล่อง (200 มล.)', servingAmount: 200, unit: 'ml', servingsPerPack: 4, calories: 120, protein: 7, carbs: 14, fat: 4, fiber: 1, sodium: 100 });
+    out.sent = body.contents[0].parts.length;
+    out.asked = [shown('labelCard'), shown('resultCard'), document.getElementById('lb-ask').textContent, curResult];
+    out.choices = [...document.querySelectorAll('#lb-amounts button')].map((b) => b.dataset.amount);
+    document.querySelector('#lb-amounts [data-amount="2"]').click();
+    out.two = [shown('resultCard'), document.getElementById('resCal').textContent, document.getElementById('resPro').textContent];
+    const n = S.meals.length;
+    saveMeal();
+    const m = S.meals[S.meals.length - 1];
+    out.saved = [S.meals.length - n, m.foodName, m.calories, m.protein, m.carbs, m.fat, shown('labelCard')];
+
+    await scan({ found: true, basis: 'serving', servingText: '1 ซอง', calories: 150, protein: null, carbs: null, fat: 5, sodium: 300 });
+    pickLabelAmount(1);
+    out.front = [shown('resultCard'), shown('lb-missing'), curResult];
+    document.getElementById('lb-protein').value = '3'; document.getElementById('lb-carbs').value = '23'; updateLabelResult();
+    out.filled = curResult.calories;
+    addFoodPhoto('data:image/jpeg;base64,/9j/AAAA');
+    out.moved = [shown('labelCard'), curResult];
+    resetAnalyze();
+
+    // Left while it was reading: the answer must not come back over what is on screen.
+    scanLabel('data:image/jpeg;base64,/9j/AAAA'); const late = finish;
+    switchMode('text'); late(); await wait();
+    out.late = [shown('labelCard'), shown('loadingDiv')];
+    switchMode('photo');
+    await scan({ found: false });
+    out.none = shown('labelCard');
+    return out;
+  });
+  assert.deepStrictEqual([r.loading, r.sent], [true, 2]);
+  assert.deepStrictEqual(r.asked, [true, false, 'กินไปกี่หน่วยบริโภค?', null], 'no amount is assumed');
+  assert.deepStrictEqual(r.choices, ['0.5', '1', '2', '4']);
+  assert.deepStrictEqual(r.two, [true, '240', '14g']);
+  assert.deepStrictEqual(r.saved, [1, 'นมถั่วเหลือง', 240, 14, 28, 8, false]);
+  assert.deepStrictEqual(r.front, [false, true, null], 'a front label lacks protein and carbs');
+  assert.strictEqual(r.filled, 150);
+  assert.deepStrictEqual(r.moved, [false, null]);
+  assert.deepStrictEqual(r.late, [false, false]);
+  assert.strictEqual(r.none, false);
+  await noErrors(page, 'scanning a label');
+  await page.close();
+});
+
+test('two photos of one angle can be compared by sliding, with that day\'s numbers', async () => {
+  const px = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const seed = buildSeed();
+  const photo = (id, back, angle) => ({ id, date: dateBack(back), angle, imageB64: px });
+  seed.gd_progress_photos = [photo(1, 60, 'front'), photo(2, 30, 'side'), photo(3, 30, 'front'), photo(4, 1, 'front')];
+  seed.gd_weight = [{ id: 1, date: dateBack(60), time: '07:00', weight: 80, waist: 92 }, { id: 2, date: dateBack(2), time: '07:00', weight: 76.4, waist: 88 }];
+  const page = await openApp(browser, seed);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.evaluate(() => { showPage('weight'); initWeightTab(); });
+  await page.waitForTimeout(200);
+  const before = await page.evaluate(() => document.querySelectorAll('#vp-cmp-body img').length);
+  assert.strictEqual(before, 0, 'no image is loaded until it is opened');
+  await page.click('#vp-compare > summary');
+  await page.waitForSelector('#vp-cmp-before');
+  const r = await page.evaluate(() => {
+    const slider = document.querySelector('#vp-cmp-body input[type=range]');
+    slider.value = 20; slider.dispatchEvent(new Event('input'));
+    const box = document.querySelector('.vp-cmp-view').getBoundingClientRect();
+    return {
+      angles: document.querySelectorAll('#vp-cmp-angles button').length,
+      picked: [document.getElementById('vp-cmp-a').value, document.getElementById('vp-cmp-b').value],
+      clip: document.getElementById('vp-cmp-before').style.clipPath, line: document.getElementById('vp-cmp-line').style.left,
+      text: document.querySelector('.vp-cmp-table').textContent, fits: box.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
+    };
+  });
+  assert.strictEqual(r.angles, 1, 'one side photo cannot be compared');
+  assert.deepStrictEqual(r.picked, ['1', '4'], 'the oldest and the newest');
+  assert.match(r.clip, /80%/);
+  assert.strictEqual(r.line, '20%');
+  assert.match(r.text, /80 กก\..*76\.4 กก\.วัด.*-3\.6/, 'a weight from the day before says so');
+  assert.match(r.text, /-4/);
+  assert.ok(r.fits);
+  await noErrors(page, 'comparing photos');
+  await page.close();
+});

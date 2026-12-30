@@ -16,7 +16,9 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kindee.core.parseNotifyPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -30,15 +32,17 @@ class PhoneApp : Application() {
     val sync by lazy { Sync(this, reader, ::upload) }
     val alerts by lazy { Alerts(this) }
     val drinks by lazy { Drinks(this) }
+    val today by lazy { TodayStore(this) }
     val updates by lazy { Updates(this) }
     val updateError = MutableStateFlow<String?>(null)
     private val one = Mutex()
     private val reminding = Mutex()
     private val drinking = Mutex()
+    val uid get() = if (configured) FirebaseAuth.getInstance().currentUser?.uid else null
 
-    /** Sends the water logged from a reminder. False when it should be tried again later. */
+    /** Sends the water logged on this phone. False when it should be tried again later. */
     suspend fun sendDrinks(): Boolean = drinking.withLock {
-        val uid = (if (configured) FirebaseAuth.getInstance().currentUser?.uid else null) ?: return true
+        val uid = uid ?: return true
         try {
             drinks.send { e -> withTimeout(20_000) { FirebaseFirestore.getInstance().document("users/$uid/waterEvents/${e.id}").set(e.toDoc()).await() } }
             true
@@ -54,10 +58,12 @@ class PhoneApp : Application() {
 
     /** False when it should be tried again later. */
     suspend fun remind(): Boolean = reminding.withLock {
-        val uid = if (configured) FirebaseAuth.getInstance().currentUser?.uid else null
-        if (uid == null) return true
+        val uid = uid ?: return true
+        val began = System.currentTimeMillis()
         try {
-            withTimeout(60_000) { alerts.check(FirestoreCloud(uid), steps = { runCatching { reader.steps() }.getOrNull() }) }
+            withTimeout(60_000) {
+                alerts.check(FirestoreCloud(uid), began, steps = { runCatching { reader.steps() }.getOrNull() }) { if (uid == this@PhoneApp.uid) today.save(it, began) }
+            }
             true
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             false
@@ -65,6 +71,28 @@ class PhoneApp : Application() {
             throw e
         } catch (e: Exception) {
             Log.w("Kindee", "reminders", e)
+            "PERMISSION_DENIED" in e.message.orEmpty()
+        }
+    }
+
+    /** Reads today for the widget, unless there is none or `maxAge` ms have not passed. False when it should be tried again later. */
+    suspend fun readToday(maxAge: Long): Boolean {
+        val uid = uid ?: return true
+        val began = System.currentTimeMillis()
+        if (!KindeeWidget.placed(this) || today.isFresh(began, maxAge)) return true
+        return try {
+            withTimeout(60_000) {
+                val cloud = FirestoreCloud(uid)
+                val facts = loadEaten(cloud, parseNotifyPlan(cloud.setting("notifyPlan")), began, ZoneId.systemDefault()).first
+                if (uid == this@PhoneApp.uid) today.save(facts, began)
+            }
+            true
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Kindee", "widget", e)
             "PERMISSION_DENIED" in e.message.orEmpty()
         }
     }
@@ -105,7 +133,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val synced = !HealthReader.available(app) || BACKGROUND !in app.reader.granted() || app.runSync()
         // After the sync, for what it has just brought. This also sets the alarm again after a restart.
         val reminded = app.remind()
-        return if (drunk && synced && reminded) Result.success() else Result.retry()
+        // Usually read by the reminders just now, which makes this nothing.
+        val seen = app.readToday(maxAge = 10 * 60 * 1000L)
+        KindeeWidget.redraw(app)
+        return if (drunk && synced && reminded && seen) Result.success() else Result.retry()
     }
 
     companion object {

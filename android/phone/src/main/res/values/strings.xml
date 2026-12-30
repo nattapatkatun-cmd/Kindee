@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">กินดี</string>
+    <string name="widget_name">กินดี วันนี้</string>
+    <string name="widget_about">แคลอรี่คงเหลือ โปรตีน และน้ำของวันนี้ พร้อมปุ่มบันทึกน้ำและถ่ายอาหาร</string>
     <string name="sync_settings">ตั้งค่าซิงค์</string>
     <string name="asset_statements" translatable="false">
         [{ \"relation\": [\"delegate_permission/common.handle_all_urls\"],
