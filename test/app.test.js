@@ -1383,3 +1383,71 @@ test('saving an exercise twice from the sheet replaces the day\'s sets and keeps
   await noErrors(page, 'exercise sheet');
   await page.close();
 });
+
+// Two devices against one fake Firestore; counts what each load really reads.
+test('a collection is read again only when another device wrote to it, and never lost on a failed read', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async () => {
+    window.FB_OK = false; window.FB = null;
+    const db = { meals: new Map([[1, { id: 1 }]]), revs: {} }; let reads = 0, down = false;
+    const ok = (v) => down ? Promise.reject(new Error('RESOURCE_EXHAUSTED')) : Promise.resolve(v);
+    const raw = () => {
+      const FB = {
+        loadRevs: () => ok(JSON.parse(JSON.stringify(db.revs))),
+        saveRevs: (f) => ok().then(() => Object.keys(f).forEach((c) => { db.revs[c] = Object.assign({}, db.revs[c], f[c]); })),
+        loadMeals: () => { reads++; return ok([...db.meals.values()]); },
+        saveMeal: (m) => ok().then(() => { db.meals.set(m.id, m); }), delMeal: (id) => ok().then(() => { db.meals.delete(id); }),
+      };
+      Object.values(REV_COLLECTIONS).forEach((c) => [c.load, ...c.writes].forEach((k) => { FB[k] = FB[k] || (() => ok([])); }));
+      return FB;
+    };
+    ['gd_revs_seen', 'gd_revs_pending', 'gd_meals'].forEach((k) => localStorage.removeItem(k));
+    const FB = withReadCheck(raw()), out = [];
+    const load = async (merge = true) => {
+      const before = reads, rows = await FB.loadMeals();
+      if (merge) { localStorage.setItem('gd_meals', JSON.stringify(rows)); FB.markMerged(['meals']); }
+      out.push([reads - before, rows.length]);
+    };
+    await load(false); await load(); await load();          // dropped half way: read again; then the local copy
+    localStorage.setItem('gd_meals', JSON.stringify([{ id: 1 }, { id: 2 }]));
+    await FB.saveMeal({ id: 2 }); await FB.announceWrites();
+    await load();                                           // its own write
+    db.meals.set(3, { id: 3 }); db.revs.meals.other = 5;
+    await load(); await load();                             // another device's write
+    const during = FB.loadMeals();                          // logged while a load is under way
+    await FB.saveMeal({ id: 4 });
+    localStorage.setItem('gd_meals', JSON.stringify(await during)); FB.markMerged(['meals']);
+    await load();
+    down = true;
+    const failed = await FB.loadMeals().then(() => 'resolved', () => 'rejected');
+    await FB.delMeal(3).catch(() => {}); await FB.announceWrites();
+    const kept = !!JSON.parse(localStorage.getItem('gd_revs_pending')).meals;
+    down = false; await FB.announceWrites();
+    const sent = Object.keys(JSON.parse(localStorage.getItem('gd_revs_pending'))).length;
+    const seen = JSON.parse(localStorage.getItem('gd_revs_seen')); seen.meals.day = '2020-01-01';
+    localStorage.setItem('gd_revs_seen', JSON.stringify(seen));
+    await load();                                           // a new day
+    return { out, failed, kept, sent };
+  });
+  assert.deepStrictEqual(r, { out: [[1, 1], [1, 1], [0, 1], [0, 2], [1, 3], [0, 3], [1, 4], [1, 4]], failed: 'rejected', kept: true, sent: 0 });
+  await noErrors(page, 'read check');
+  await page.close();
+});
+
+test('water and health days are read in full once a day, then only the last days', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(async (src) => {
+    eval(src);
+    const FB = makeWatchFB([], []), asked = { water: [], health: [] }, ago = (d) => Math.round((new Date(localDateStr() + 'T12:00:00') - new Date(d + 'T12:00:00')) / 864e5);
+    window.FB = new Proxy({}, { get: (_, k) => k === 'loadWaterEvents' ? (d) => { asked.water.push(ago(d)); return FB[k](d); }
+      : k === 'loadHealthDays' ? (d) => { asked.health.push(ago(d)); return FB[k](d); } : k === 'markMerged' ? undefined : FB[k] });
+    window.FB_OK = true;
+    const old = new Date(); old.setDate(old.getDate() - 30);
+    saveWaterEvents([{ id: 'old', date: localDateStr(old), ml: 300, at: 1, src: 'app' }]);
+    __db.water.set('old', getWaterEvents()[0]);
+    await syncFromWatch(); await syncFromWatch();
+    return { asked, old: getWaterEvents().some((e) => e.id === 'old') };
+  }, watchFBSource);
+  assert.deepStrictEqual(r, { asked: { water: [120, 4], health: [31, 4] }, old: true });
+  await page.close();
+});

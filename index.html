@@ -2293,14 +2293,110 @@ function clearLocalDataForAccountSwitch(newUid) {
   window.location.reload();
 }
 
+// ── Reading only what changed ──
+// Firestore's free plan stops at 50,000 document reads a day, and loading every meal, set and
+// check-in on every open reached it (Dec 30 2026: sync and AI were down until the daily reset).
+// settings/revs holds, per collection, when each device last wrote to it. When no OTHER device has
+// written since this one last merged a collection, the local copy already is what the cloud holds.
+// The first load of each app day still reads everything, for writers that do not mark their writes.
+var REV_COLLECTIONS = {
+  meals: { load: 'loadMeals', writes: ['saveMeal', 'delMeal'], local: 'gd_meals' },
+  workouts: { load: 'loadWorkouts', writes: ['saveWorkout', 'delWorkout'], local: 'gd_workouts' },
+  weightLog: { load: 'loadWeights', writes: ['saveWeight', 'delWeight'], local: 'gd_weight' },
+  strengthLog: { load: 'loadStrengthLog', writes: ['saveStrengthEntry', 'delStrengthEntry'], local: 'gd_strength_log' },
+  sleepLog: { load: 'loadSleepLog', writes: ['saveSleepLogEntry'], local: 'gd_sleep_log' }
+};
+function revDeviceId() {
+  var id = localStorage.getItem('gd_device_id');
+  if (!id) { id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); localStorage.setItem('gd_device_id', id); }
+  return id;
+}
+function withReadCheck(FB) {
+  var fresh = {}, written = {}, asOf = {}, asking = null, timer = null;
+  // One read of settings/revs serves all collections loaded together.
+  function revs() {
+    if (!asking) {
+      asking = FB.loadRevs();
+      var done = function(){ asking = null; };
+      asking.then(done, done);
+    }
+    return asking;
+  }
+  function others(all, col) {
+    var by = all[col] || {}, me = revDeviceId();
+    return JSON.stringify(Object.keys(by).filter(function(d){ return d !== me; }).sort().map(function(d){ return [d, by[d]]; }));
+  }
+  // Marked before the write and announced after it succeeds, so another device never takes the
+  // mark for data it cannot read yet, and a mark cut short by closing the app goes out next time.
+  function announce() {
+    var sent = safeJSON('gd_revs_pending', {}), me = revDeviceId(), fields = {};
+    Object.keys(sent).forEach(function(col){ fields[col] = {}; fields[col][me] = sent[col]; });
+    if (!Object.keys(fields).length) return Promise.resolve();
+    return FB.saveRevs(fields).then(function(){
+      var now = safeJSON('gd_revs_pending', {});
+      Object.keys(sent).forEach(function(col){ if (now[col] === sent[col]) delete now[col]; });
+      localStorage.setItem('gd_revs_pending', JSON.stringify(now));
+    }).catch(function(e){ console.warn('settings/revs not saved, kept for later:', e); });
+  }
+  Object.keys(REV_COLLECTIONS).forEach(function(col){
+    var c = REV_COLLECTIONS[col], load = FB[c.load];
+    c.writes.forEach(function(name){
+      var write = FB[name];
+      FB[name] = function(x) {
+        written[col] = (written[col] || 0) + 1;
+        var pending = safeJSON('gd_revs_pending', {});
+        pending[col] = Math.max(Date.now(), (pending[col] || 0) + 1);
+        try { localStorage.setItem('gd_revs_pending', JSON.stringify(pending)); } catch(e){}
+        return write(x).then(function(v){ clearTimeout(timer); timer = setTimeout(announce, 1500); return v; });
+      };
+    });
+    // Rejects when the server cannot be asked: an empty answer would look like deleted data.
+    FB[c.load] = function() {
+      asOf[col] = written[col];
+      return revs().then(function(all){
+        var sig = others(all, col), seen = safeJSON('gd_revs_seen', {})[col], today = localDateStr();
+        delete fresh[col];
+        if (seen && seen.day === today && seen.sig === sig && localStorage.getItem(c.local)) return safeJSON(c.local, []);
+        return load().then(function(rows){ fresh[col] = { day: today, sig: sig }; return rows; });
+      });
+    };
+  });
+  // Called once what was loaded is in localStorage, never before: a load that is dropped half
+  // way (another part of it failed) must be repeated.
+  FB.markMerged = function(cols) {
+    var seen = safeJSON('gd_revs_seen', {});
+    cols.forEach(function(col){
+      // Something logged here while the load was under way may be missing from what was merged.
+      if (written[col] !== asOf[col]) delete seen[col];
+      else if (fresh[col]) seen[col] = fresh[col];
+      delete fresh[col];
+    });
+    localStorage.setItem('gd_revs_seen', JSON.stringify(seen));
+  };
+  FB.announceWrites = announce;
+  return FB;
+}
+// The whole window once per app day, then only the last days: the rest cannot have changed since.
+function syncWindow(kind, days) {
+  var full = safeJSON('gd_window_seen', {})[kind] !== localDateStr();
+  var d = new Date(); d.setDate(d.getDate() - (full ? days : 4));
+  return localDateStr(d);
+}
+function markWindowRead(kind) {
+  var seen = safeJSON('gd_window_seen', {}); seen[kind] = localDateStr();
+  localStorage.setItem('gd_window_seen', JSON.stringify(seen));
+}
+
 // All FB helpers resolve the uid at CALL time (window.CURRENT_UID), so the
 // object never holds a stale uid across sign-in/sign-out.
 function buildFB(db, storage) {
   function uref(){ return db.collection('users').doc(window.CURRENT_UID); }
-  return {
+  return withReadCheck({
+    loadRevs: function(){ return uref().collection('settings').doc('revs').get({source:'server'}).then(function(s){ return s.exists ? s.data() : {}; }); },
+    saveRevs: function(fields){ return uref().collection('settings').doc('revs').set(fields, { merge: true }); },
     saveMeal: function(m){ return uref().collection('meals').doc(String(m.id)).set(m); },
     delMeal: function(id){ return uref().collection('meals').doc(String(id)).delete(); },
-    loadMeals: function(){ return uref().collection('meals').get().then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){return a.id-b.id;}); }); },
+    loadMeals: function(){ return uref().collection('meals').get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){return a.id-b.id;}); }); },
     saveSetting: function(k,v){ return uref().collection('settings').doc(k).set({v:JSON.stringify(v)}); },
     loadSetting: function(k,fb){ return uref().collection('settings').doc(k).get().then(function(s){ return s.exists?JSON.parse(s.data().v):fb; }); },
     saveFavorite: function(f){ return uref().collection('favorites').doc(String(f.id)).set(f); },
@@ -2326,13 +2422,13 @@ function buildFB(db, storage) {
     // initFitness()/initWeightFirebase() with a hardcoded uid.
     saveWorkout: function(w){ return uref().collection('workouts').doc(String(w.id)).set(w); },
     delWorkout: function(id){ return uref().collection('workouts').doc(String(id)).delete(); },
-    loadWorkouts: function(){ return uref().collection('workouts').get().then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){return a.id-b.id;}); }); },
+    loadWorkouts: function(){ return uref().collection('workouts').get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){return a.id-b.id;}); }); },
     saveWeight: function(e){ return uref().collection('weightLog').doc(String(e.id)).set(e); },
     delWeight: function(id){ return uref().collection('weightLog').doc(String(id)).delete(); },
-    loadWeights: function(){ return uref().collection('weightLog').orderBy('date','asc').get().then(function(s){ return s.docs.map(function(d){ return d.data(); }); }); },
+    loadWeights: function(){ return uref().collection('weightLog').orderBy('date','asc').get({source:'server'}).then(function(s){ return s.docs.map(function(d){ return d.data(); }); }); },
     saveStrengthEntry: function(e){ return uref().collection('strengthLog').doc(String(e.id)).set(e); },
     delStrengthEntry: function(id){ return uref().collection('strengthLog').doc(String(id)).delete(); },
-    loadStrengthLog: function(){ return uref().collection('strengthLog').get().then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){ return String(a.date||'').localeCompare(String(b.date||'')) || (a.id-b.id); }); }); },
+    loadStrengthLog: function(){ return uref().collection('strengthLog').get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){ return String(a.date||'').localeCompare(String(b.date||'')) || (a.id-b.id); }); }); },
     // One doc per drink, written by this app and by the watch. source:'server' makes an offline
     // read reject; the default would resolve empty and look like "everything was deleted".
     saveWaterEvent: function(e){ return uref().collection('waterEvents').doc(String(e.id)).set(e); },
@@ -2347,11 +2443,11 @@ function buildFB(db, storage) {
     loadPhotoMetas: function(){ return uref().collection('photoMeta').get().then(function(s){ return s.docs.map(function(d){return d.data();}).sort(function(a,b){return a.id-b.id;}); }); },
     delPhotoMeta: function(id){ return uref().collection('photoMeta').doc(String(id)).delete(); },
     saveSleepLogEntry: function(rec){ return uref().collection('sleepLog').doc(String(rec.date)).set(rec); },
-    loadSleepLog: function(){ return uref().collection('sleepLog').get().then(function(s){ return s.docs.map(function(d){return d.data();}); }); },
+    loadSleepLog: function(){ return uref().collection('sleepLog').get({source:'server'}).then(function(s){ return s.docs.map(function(d){return d.data();}); }); },
     saveSleepDoc: function(data){ return uref().collection('settings').doc('sleep').set(data); },
     updateSleepDoc: function(fields){ return uref().collection('settings').doc('sleep').update(fields); },
     loadSleepDoc: function(){ return uref().collection('settings').doc('sleep').get().then(function(s){ return s.exists ? s.data() : null; }); }
-  };
+  });
 }
 
 // ── Auth gate UI ──
@@ -2958,7 +3054,8 @@ function loadRemoteData() {
     // Remote is the source of truth, but anything still waiting in the offline queue is
     // replayed on top so it neither vanishes (an offline log) nor resurrects (an offline delete).
     S.meals = applyPendingFBQueue('meal', r[0] || []).sort(function(a,b){ return a.id - b.id; });
-    try { localStorage.setItem('gd_meals', JSON.stringify(S.meals)); } catch(e){}
+    var mealsKept = true;
+    try { localStorage.setItem('gd_meals', JSON.stringify(S.meals)); } catch(e){ mealsKept = false; }
     // Remote-wins settings keep the local value while an edit to them is still queued.
     if (!hasPendingFBSetting('goals')) S.goals = r[1] || S.goals;
     if (!hasPendingFBSetting('profile')) S.profile = r[2] || null;
@@ -3152,6 +3249,10 @@ function loadRemoteData() {
         var ghLoadStamp = Date.now();
         window.FB.saveSetting('goalsHistory', mergedGoalHist).then(function(){ clearSyncDirty('gd_goals_history', null, ghLoadStamp); }).catch(function(){});
       }
+    }
+    if (window.FB.markMerged) {
+      window.FB.markMerged(Object.keys(REV_COLLECTIONS).filter(function(col){ return col !== 'meals' || mealsKept; }));
+      window.FB.announceWrites();
     }
     if(S.profile) loadProfile();
     loadGoalInputs(); syncProfileWeightFromLatestCheckin(); render();
@@ -9544,13 +9645,13 @@ function mergeWaterEvents(local, remote, sinceDate) {
     .concat(applyPendingFBQueue('water', remote).filter(function(e){ return isValidWaterEvent(e) && e.date >= sinceDate; }));
 }
 function syncWaterEvents() {
-  var d = new Date(); d.setDate(d.getDate() - WATER_SYNC_DAYS);
-  var since = localDateStr(d), rev = _waterRev;
+  var since = syncWindow('water', WATER_SYNC_DAYS), rev = _waterRev;
   return window.FB.loadWaterEvents(since).then(function(remote){
     // A drink added or undone while this was in flight may be confirmed (gone from the queue)
     // yet missing from this older snapshot. Ask again instead of applying it.
     if (_waterRev !== rev) return syncWaterEvents();
     saveWaterEvents(mergeWaterEvents(getWaterEvents(), remote || [], since));
+    markWindowRead('water');
     renderDashWater();
   });
 }
@@ -11596,6 +11697,7 @@ function initWeightTab() {
       var wtSigBefore = stableStringify(safeJSON('gd_weight', []));
       WT.log = applyPendingFBQueue('weight', ws || []).sort(function(a,b){ return ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||'')); });
       localStorage.setItem('gd_weight', JSON.stringify(WT.log));
+      if (window.FB.markMerged) window.FB.markMerged(['weightLog']);
       // A check-in synced from another device must not leave the cached analysis in place.
       if (stableStringify(WT.log) !== wtSigBefore) clearGoalDependentCaches();
       _renderWeightTab();
@@ -15590,15 +15692,17 @@ function applyHealthNights(days) {
   return count;
 }
 function importHealthDays() {
-  var d = new Date(); d.setDate(d.getDate() - HEALTH_DAYS_BACK);
-  return window.FB.loadHealthDays(localDateStr(d)).then(function(days){
+  var since = syncWindow('health', HEALTH_DAYS_BACK);
+  return window.FB.loadHealthDays(since).then(function(days){
     var today = localDateStr();
-    _watch.health = (days || []).filter(function(x){ return x && x.date <= today; })
+    _watch.health = _watch.health.filter(function(x){ return x.date < since; })
+      .concat((days || []).filter(function(x){ return x && x.date <= today; }))
       .sort(function(a,b){ return a.date < b.date ? -1 : 1; });
     var refill = _sleepFormIsBlank(), dateEl = document.getElementById('sleep-date');
     if (applyHealthNights(_watch.health) && refill && (!dateEl || !dateEl.value || dateEl.value === today)) loadSleepUI();
     applyHealthRhr(_watch.health);
     applyHealthWeights(_watch.health);
+    markWindowRead('health');
   });
 }
 

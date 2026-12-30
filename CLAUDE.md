@@ -107,6 +107,12 @@ setting that `loadRemoteData()` loads remote-wins must also be guarded with
 load and leaves `gd_meals` alone — `collection.get()` offline instead resolves *empty*, so
 catching that rejection would let an empty remote overwrite local meals.
 
+**Firestore reads are limited to 50,000 a day, and running out takes sync and the AI down.** Meals, workouts,
+weights, sets and nights are read through `withReadCheck()`: again only when another device wrote to them
+(`settings/revs`) or on the first load of the app day. A new writer of these collections must go through
+`buildFB()`'s save/del functions, and code that merges such a load must call `FB.markMerged()` after storing it.
+Anything that polls must ask for a few days (`syncWindow()`), never a whole collection.
+
 **Per-date synced collections (steps, sleep log, goal history).** Remote wins unless this
 device edited the date since its last upload. Anything that changes such a collection locally —
 including a recomputation like `rescoreSleepLog()` — must `markSyncDirty(kind, date)`, or the
