@@ -19,6 +19,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kindee.core.HeartSample
+import kindee.core.Reading
 import kindee.core.SleepSession
 import kindee.core.Span
 import kindee.core.Weighing
@@ -53,6 +54,16 @@ class PhoneTest {
             (0..2000).map { HeartSample(at(27, 0) + it * 60_000L, if (it < 360) 45 else 58) }.within(from, to) { it.at }
         override suspend fun sleep(from: Instant, to: Instant) = listOf(SleepSession(Span(at(26, 23), at(27, 6)))).within(from, to) { it.span.start }
         override suspend fun exercise(from: Instant, to: Instant) = emptyList<Span>()
+        var broken = false
+        var extrasRead = 0
+        private fun extra(from: Instant, to: Instant, vararg r: Reading): List<Reading> {
+            extrasRead++
+            if (broken) error("Health Connect")
+            return r.toList().within(from, to) { it.at }
+        }
+        override suspend fun oxygen(from: Instant, to: Instant) = extra(from, to, Reading(at(27, 2), 95.0), Reading(at(27, 3), 92.0))
+        override suspend fun vo2Max(from: Instant, to: Instant) = extra(from, to, Reading(at(10, 18), 43.1), Reading(at(27, 18), 44.2))
+        override suspend fun skin(from: Instant, to: Instant) = extra(from, to, Reading(at(27, 2), 0.3))
     }
 
     private val sent = mutableListOf<Pair<String, Map<String, Any>>>()
@@ -119,6 +130,49 @@ class PhoneTest {
         sent.clear()
         sync(Fake().apply { allowed = HEART }).run()
         assertTrue(sent.none { "weight" in it.second })
+    }
+
+    @Test fun theExtrasAreOptionalAndBringTheirOlderDaysOnceAllowed() = runBlocking {
+        val source = Fake()
+        sync(source).run()
+        assertEquals("not allowed, not read", 0, source.extrasRead)
+        assertTrue(sent.none { "spo2" in it.second || "vo2Max" in it.second || "skinTemp" in it.second })
+
+        source.allowed += VITALS
+        source.broken = true
+        sent.clear()
+        sync(source).run()
+        assertTrue("one that cannot be read holds nothing back", sync(source).report().run { at > 0 && error == null && kg == 72.4 })
+
+        source.broken = false
+        sync(source).run()
+        val docs = sent.toMap()
+        assertEquals("the older days too", mapOf("value" to 43.1), docs["2026-12-10"]!!["vo2Max"])
+        assertEquals(mapOf("avg" to 93.5, "min" to 92.0, "asleep" to true), docs["2026-12-27"]!!["spo2"])
+        assertEquals(mapOf("delta" to 0.3), docs["2026-12-27"]!!["skinTemp"])
+        assertTrue("with the rest of the day", "weight" in docs["2026-12-27"]!!)
+        sync(source).report().let { assertEquals(listOf<Any?>(93.5, "2026-12-27", 44.2, 0.3), listOf(it.oxygen, it.oxygenDate, it.vo2Max, it.skin)) }
+        val n = sent.size
+        sync(source).run()
+        assertEquals(n, sent.size)
+    }
+
+    @Config(qualifiers = "w360dp-h1400dp-night-420dpi")
+    @Test fun offersTheExtrasAndSaysWhatArrived() {
+        val all = HEART + WEIGHT + BACKGROUND
+        var asked = 0
+        val state = androidx.compose.runtime.mutableStateOf(ScreenState(signedIn = true, granted = all, wanted = all, extras = VITALS, report = Report(at = at(27, 21), kg = 72.4)))
+        compose.setContent { PhoneScreen(state.value, onAllow = { asked++ }) }
+        draw("8-extras")
+        compose.onNodeWithText("ยังอนุญาตไม่ครบ บางอย่างจะไม่ซิงค์").assertDoesNotExist()
+        compose.onNodeWithText("อนุญาตค่าเสริม").performClick()
+        assertEquals(1, asked)
+        state.value = state.value.copy(granted = all + VITALS, report = Report(at = at(27, 21), kg = 72.4, oxygen = 95.4, oxygenDate = "2026-12-27"))
+        compose.onNodeWithText("อนุญาตค่าเสริม").assertDoesNotExist()
+        compose.onNodeWithText("ค่าเหล่านี้มาจากไหน", substring = true).performClick()
+        draw("9-extras-fold")
+        compose.onNodeWithText("ล่าสุด 95.4% (27/12)", substring = true).assertExists()
+        compose.onNodeWithText("VO2 max: ", substring = true).assertExists()
     }
 
     @Test fun theIconOpensKindeeOnceTheSyncScreenWasSeen() {

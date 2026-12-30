@@ -65,11 +65,36 @@ class HealthTest {
         assertNull(nightOf(session(at(28, 0), at(28, 6))), "tomorrow's")
     }
 
+    @Test fun `oxygen of the night, or of the day when there is none`() {
+        fun of(vararg r: Reading, sleep: List<Span> = listOf(night)) = vitalsOf(day, r.toList(), emptyList(), emptyList(), sleep, bkk).oxygen
+        val asleep = arrayOf(Reading(at(27, 1), 95.0), Reading(at(27, 2), 92.0), Reading(at(27, 3), 96.0))
+        assertEquals(Oxygen(94.3, 92.0, true), of(*asleep, Reading(at(27, 12), 99.0)), "awake is left out")
+        assertEquals(Oxygen(94.3, 92.0, true), of(*asleep, Reading(at(27, 4), 0.0), Reading(at(27, 5), 69.9), Reading(at(27, 5), 101.0)), "impossible values")
+        assertEquals(Oxygen(98.5, 98.0, false), of(Reading(at(27, 9), 98.0), Reading(at(27, 12), 99.0), Reading(at(27, 23), 90.0)))
+        assertEquals(Oxygen(98.0, 98.0, false), of(Reading(at(27, 9), 98.0), Reading(at(27, 13, 30), 91.0), sleep = listOf(night, Span(at(27, 13), at(27, 14)))), "a nap is neither")
+        assertNull(of(Reading(at(26, 12), 98.0), Reading(at(28, 5), 98.0)), "other days")
+        assertNull(of())
+    }
+
+    @Test fun `the latest VO2 max of the day and the skin temperature of the night`() {
+        fun of(vo2: List<Reading> = emptyList(), skin: List<Reading> = emptyList(), sleep: List<Span> = listOf(night)) =
+            vitalsOf(day, emptyList(), vo2, skin, sleep, bkk)
+        assertEquals(44.2, of(vo2 = listOf(Reading(at(27, 18), 44.23), Reading(at(27, 7), 43.0), Reading(at(27, 19), 96.0), Reading(at(27, 20), 14.0), Reading(at(28, 5), 50.0))).vo2Max)
+        assertEquals(41.0, of(vo2 = listOf(Reading(at(28, 1), 41.0))).vo2Max, "before 04:00 is still that day")
+        val skin = listOf(Reading(at(27, 1), 0.2), Reading(at(27, 2), 0.5), Reading(at(27, 3), 33.0), Reading(at(27, 12), 2.0))
+        assertEquals(0.4, of(skin = skin).skinDelta)
+        assertEquals(0.0, of(skin = listOf(Reading(at(27, 1), -0.01))).skinDelta, "no change is a value")
+        assertNull(of(skin = skin, sleep = emptyList()).skinDelta)
+        assertEquals(Vitals(), of())
+        assertEquals(setOf("date", "vo2Max"), healthDay(day, null, null, null, Vitals(vo2Max = 41.0))!!.keys)
+    }
+
     @Test fun `writes the shape the web app reads`() {
         val file = json.parseToJsonElement(File(System.getProperty("fixtures"), "health.json").readText()).jsonObject
-        val doc = healthDay(day, Weighing(72.4, 1798327800000, "com.example.scale"), RestingHr(58, 480), Night(3.25, 3.5, 45, 30, "02:30", "06:00"))!!
+        val doc = healthDay(day, Weighing(72.4, 1798327800000, "com.example.scale"), RestingHr(58, 480), Night(3.25, 3.5, 45, 30, "02:30", "06:00"),
+            Vitals(Oxygen(95.4, 91.0, true), 44.2, 0.3))!!
         assertEquals(file.keys, doc.keys)
-        for (k in listOf("weight", "rhr", "sleep")) {
+        for (k in file.keys - "date") {
             val want = file[k]!!.jsonObject.mapValues { it.value.jsonPrimitive.content }
             assertEquals(want, (doc[k] as Map<*, *>).entries.associate { it.key.toString() to it.value.toString() })
         }

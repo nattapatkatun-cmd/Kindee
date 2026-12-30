@@ -128,6 +128,9 @@ the totals from before and must not be written. Any local change must bump `_wat
 come from a wearable's night. They differ by several bpm, so baselines and trends must filter by
 `rhrKind()`, or switching source reads as a fever.
 
+**SpO2, VO2 max and skin temperature are context, never a score.** They may not enter the Sleep Score, the calorie goal or a
+bedtime. SpO2 asleep and awake are never averaged together, and a missing value stays missing: a skin temperature of 0 is real.
+
 **The phone's reminders decide on the phone, from numbers the web app published.** `buildNotifyPlan()` must call
 the same functions as the screen (goal, bedtime), never a second formula. After changing the phone app, raise
 `versionCode` and `versionName` in `android/phone/build.gradle.kts`, or `release.yml` publishes no update.

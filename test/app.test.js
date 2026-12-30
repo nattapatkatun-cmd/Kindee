@@ -1850,3 +1850,54 @@ test('quick log lists the menus of this time of day first, and one tap still log
   await noErrors(page, 'quick log by time of day');
   await page.close();
 });
+
+test('SpO2, VO2 max and skin temperature show and reach the AI only once they arrive, and score nothing', async () => {
+  const page = await openApp(browser, buildSeed());
+  await page.setViewportSize({ width: 360, height: 780 });
+  const r = await page.evaluate(async ([src, sample]) => {
+    eval(src);
+    const back = (n) => { const d = new Date(localDateStr() + 'T12:00:00'); d.setDate(d.getDate() - n); return localDateStr(d); };
+    const $ = (id) => document.getElementById(id), prompts = [];
+    window.geminiCall = (key, body) => { prompts.push(JSON.stringify(body)); return new Promise(() => {}); };
+    localStorage.setItem('gd_vitals', '{}');
+    S.sleepData = JSON.parse(localStorage.getItem('gd_sleep_log')).find((s) => s.date === back(0));
+    const look = () => {
+      showPage('fitness'); showFitnessTab('sleep');
+      const sleep = $('sleep-summary-card').textContent;
+      showFitnessTab('insights');
+      return { sleep: /SpO2|อุณหภูมิ/.test(sleep), card: $('vitals-card').style.display, chat: /SpO2/.test(buildChatContext()) };
+    };
+    const numbers = () => JSON.stringify([calculateSleepScoreFromData(S.sleepData), getEffectiveGoalToday()]);
+    const out = { before: look() }, was = numbers();
+    window.FB = makeWatchFB([], []); window.FB_OK = true;
+    const day = (n, x) => ({ date: back(n), ...x });
+    __db.health = Object.fromEntries([
+      day(20, { vo2Max: { value: 42.8 } }), ...[6, 5, 4, 3, 2].map((n) => day(n, { spo2: { avg: 96, min: 93, asleep: true } })),
+      day(0, { spo2: sample.spo2, vo2Max: sample.vo2Max, skinTemp: { delta: 1.2 } }),
+    ].map((d) => [d.date, d]));
+    await syncFromWatch();
+    out.after = look();
+    out.same = numbers() === was;
+    out.uploaded = __fbWrites.some((w) => /vitals/i.test(JSON.stringify(w)));
+    const card = $('vitals-card');
+    out.text = card.textContent; out.spark = !!$('vo2-spark'); out.strong = $('vitals-signal').className;
+    out.fits = card.scrollWidth <= card.clientWidth && document.documentElement.scrollWidth <= 360;
+    out.chatText = vitalsPromptText();
+    out.back0 = back(0);
+    window.aiAvailable = () => true;
+    generateDailySummary(); generateMorningRecovery();
+    out.prompts = prompts.map((p) => p.split('SpO2 ช่วงหลับ').length - 1);
+    return out;
+  }, [watchFBSource, require('./fixtures/watch/health.json')]);
+  assert.deepStrictEqual(r.before, { sleep: false, card: 'none', chat: false });
+  assert.deepStrictEqual(r.after, { sleep: true, card: 'block', chat: true });
+  assert.ok(r.same, 'the score and the goal do not move');
+  assert.ok(!r.uploaded && r.fits && r.spark);
+  assert.strictEqual(r.strong, '', 'one signal, said softly');
+  assert.match(r.text, /VO2 max.*ดีขึ้น \+1\.4 ใน 20 วัน.*44\.2.*SpO2 ช่วงหลับ.*95\.4%.*\+1\.2°C.*อุณหภูมิผิวสูงกว่าปกติ 1\.2°C/s);
+  assert.ok(r.chatText.includes('SpO2 ช่วงหลับ (' + r.back0 + '): เฉลี่ย 95.4% ต่ำสุด 91.0% | เฉลี่ย 14 วันก่อนหน้า 96.0% (5 ค่า)'));
+  assert.deepStrictEqual(r.prompts, [1, 1], 'the daily coach and the morning recovery, once each');
+  assert.match(r.chatText, /ห้ามนำไปคำนวณ Sleep Score หรือเป้าแคลอรี่/);
+  await noErrors(page, 'vitals');
+  await page.close();
+});

@@ -7,9 +7,12 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.permission.HealthPermission.Companion.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateRequest
@@ -18,6 +21,7 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.Instant
 import java.time.ZoneId
 import kindee.core.HeartSample
+import kindee.core.Reading
 import kindee.core.SleepSession
 import kindee.core.Span
 import kindee.core.Stage
@@ -32,6 +36,11 @@ val HEART = setOf(HeartRateRecord::class, SleepSessionRecord::class, ExerciseSes
     .map { HealthPermission.getReadPermission(it) }.toSet()
 /** Only for the reminder about steps, and only asked for with it. */
 val STEPS = HealthPermission.getReadPermission(StepsRecord::class)
+/** Extras: each works without the others, and everything else works without them. */
+val OXYGEN = HealthPermission.getReadPermission(OxygenSaturationRecord::class)
+val VO2_MAX = HealthPermission.getReadPermission(Vo2MaxRecord::class)
+val SKIN = HealthPermission.getReadPermission(SkinTemperatureRecord::class)
+val VITALS = setOf(OXYGEN, VO2_MAX, SKIN)
 const val BACKGROUND = PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 
 /** What the sync needs from Health Connect; replaced in tests. */
@@ -41,6 +50,9 @@ interface HealthSource {
     suspend fun heart(from: Instant, to: Instant): List<HeartSample>
     suspend fun sleep(from: Instant, to: Instant): List<SleepSession>
     suspend fun exercise(from: Instant, to: Instant): List<Span>
+    suspend fun oxygen(from: Instant, to: Instant): List<Reading>
+    suspend fun vo2Max(from: Instant, to: Instant): List<Reading>
+    suspend fun skin(from: Instant, to: Instant): List<Reading>
 }
 
 class HealthReader(context: Context) : HealthSource {
@@ -52,6 +64,11 @@ class HealthReader(context: Context) : HealthSource {
         val background = client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
         return HEART + WEIGHT + if (background == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) setOf(BACKGROUND) else emptySet()
     }
+
+    /** What this phone can read of the extras. */
+    fun extras() =
+        if (client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) VITALS
+        else VITALS - SKIN
 
     override suspend fun weighings(from: Instant, to: Instant) = read(WeightRecord::class, from, to)
         .map { Weighing((it.weight.inKilograms * 100).roundToInt() / 100.0, it.time.toEpochMilli(), it.metadata.dataOrigin.packageName) }
@@ -72,6 +89,16 @@ class HealthReader(context: Context) : HealthSource {
 
     override suspend fun exercise(from: Instant, to: Instant) = read(ExerciseSessionRecord::class, from, to)
         .map { Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
+
+    // From the watch only, like the heart rate: another device would shift the trend.
+    override suspend fun oxygen(from: Instant, to: Instant) = read(OxygenSaturationRecord::class, from, to, setOf(DataOrigin(SAMSUNG_HEALTH)))
+        .map { Reading(it.time.toEpochMilli(), it.percentage.value) }
+
+    override suspend fun vo2Max(from: Instant, to: Instant) = read(Vo2MaxRecord::class, from, to, setOf(DataOrigin(SAMSUNG_HEALTH)))
+        .map { Reading(it.time.toEpochMilli(), it.vo2MillilitersPerMinuteKilogram) }
+
+    override suspend fun skin(from: Instant, to: Instant) = read(SkinTemperatureRecord::class, from, to, setOf(DataOrigin(SAMSUNG_HEALTH)))
+        .flatMap { r -> r.deltas.map { Reading(it.time.toEpochMilli(), it.delta.inCelsius) } }
 
     /** Today's steps so far and an average day of the last week, both from Samsung Health. Never uploaded. */
     suspend fun steps(now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): Pair<Int, Int>? {
