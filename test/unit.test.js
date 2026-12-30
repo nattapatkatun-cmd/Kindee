@@ -1701,6 +1701,15 @@ test('Polar durations that do not fit a typed sleep duration are left out', () =
   assert.strictEqual(mergePolarNight(null, { date: '2026-12-24', hrv: 50 }), null, 'no night, no row');
 });
 
+test('check-in hours read as hours and minutes, and the change matches the two values shown', () => {
+  const { hoursMinutes, computeDailyCheckin } = load(['hoursMinutes', 'computeDailyCheckin', 'localDateStr', 'rhrKind'], { consts: ['CHECKIN_WINDOW_DAYS', 'CHECKIN_MIN_NIGHTS'] });
+  assert.deepStrictEqual([4, 4.98, 3.999, 0.5, 0, 14.02].map(hoursMinutes),
+    ['4 ชม. 0 นาที', '4 ชม. 59 นาที', '4 ชม. 0 นาที', '30 นาที', '0 นาที', '14 ชม. 1 นาที']);
+  const log = [6, 6, 6, 6, 6.02, 4.98].map((hours, i) => ({ date: '2026-12-1' + i, hours }));
+  const m = computeDailyCheckin(log, '2026-12-15', () => null).metrics.find((x) => x.key === 'hours');
+  assert.strictEqual(hoursMinutes(Math.abs(m.diff)), '1 ชม. 1 นาที');   // 4:59 against 6:00
+});
+
 test('daily check-in compares the latest night with the 30 days before it', () => {
   const { computeDailyCheckin } = load(['computeDailyCheckin', 'localDateStr', 'rhrKind'], { consts: ['CHECKIN_WINDOW_DAYS', 'CHECKIN_MIN_NIGHTS'] });
   const log = [{ date: '2026-10-01', hours: 1, hrv: 10 }]; // outside the window

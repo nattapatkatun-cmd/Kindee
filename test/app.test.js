@@ -1066,6 +1066,7 @@ test('a Polar sync updates the log, today and the check-in, and a manual save ke
     applyPolarNights([Object.assign(night(today), { polarStrain: 62 })]);
     out.afterManual = row(today);
     const card = document.getElementById('daily-checkin-card');
+    out.hours = card.querySelector('[data-metric="hours"]').textContent;
     out.card = { shown: card.style.display !== 'none', rows: card.querySelectorAll('[data-metric]').length, bad: /NaN|undefined/.test(card.innerHTML) };
     out.polarHidden = document.getElementById('polar-card').style.display === 'none';
     return out;
@@ -1082,6 +1083,7 @@ test('a Polar sync updates the log, today and the check-in, and a manual save ke
   assert.strictEqual(r.afterManual.polarStrain, 62, "Polar's own field still refreshes after a manual save");
   assert.strictEqual(r.afterManual.nightHR, 51);
   assert.ok(r.card.shown && r.card.rows >= 8 && !r.card.bad, JSON.stringify(r.card));
+  assert.ok(r.hours.includes('7 ชม. 30 นาที'), r.hours);
   assert.ok(r.polarHidden, 'hidden until the Worker says it is available');
   await noErrors(page, 'Polar sync');
   await page.close();
