@@ -146,6 +146,9 @@ Document shapes are in `WATCH.md`; change it together with the code
 and `test/fixtures/watch/`, which both sides' tests read. The watch app is tested with
 `cd android && ./gradlew :core:test :wear:testDebugUnitTest :phone:testDebugUnitTest`.
 
+**An edited Polar session keeps its `id` and `polar_id`.** They are what stops the next sync from adding it again. Polar's own
+calories stay in `polar_kcal`. Edits are not sent to the Google Sheet, which only knows `addWorkout`.
+
 **AI output is never trusted for numbers the app can compute.** The sleep score is
 recomputed and overwrites whatever the model returned. Prompts must not ask the model to
 re-derive a figure the app already produces deterministically, or two contradicting numbers
