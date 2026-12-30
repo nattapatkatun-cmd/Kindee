@@ -1756,3 +1756,62 @@ test('two photos of one angle can be compared by sliding, with that day\'s numbe
   await noErrors(page, 'comparing photos');
   await page.close();
 });
+
+test('a Polar session logged as the wrong activity can be corrected, and a sync leaves it so', async () => {
+  const page = await openApp(browser, Object.assign(buildSeed(), { gd_workouts: [], gd_wh: 'https://script.google.com/x' }));
+  await page.setViewportSize({ width: 360, height: 780 });
+  const r = await page.evaluate(() => {
+    const out = {}, $ = (id) => document.getElementById(id), sheet = [];
+    const real = window.fetch;
+    window.fetch = (u, o) => { if (o && /Workouts/.test(o.body || '')) sheet.push(JSON.parse(o.body)); return real(u, o); };
+    const type = (id, v) => { $(id).focus(); $(id).value = v; $(id).dispatchEvent(new Event('input')); };
+    const run = { id: 'P1', start: localDateStr() + 'T07:00:00', min: 40, kcal: 300, avgHr: 130, sport: 'RUNNING', detail: 'TREADMILL_RUNNING' };
+    localStorage.setItem('gd_polar_exercises', JSON.stringify([run]));
+    showPage('fitness'); showFitnessTab('today');
+    applyPolarExercises([run]);
+    const w = () => FT.workouts.find((x) => x.polar_id === 'P1');
+    out.imported = [w().name, w().calories_burned, w().session_steps, sheet.length];
+    delete w().polar_kcal;   // imported before it was stored
+    const id = w().id;
+    document.querySelector('#ft-today-list [aria-label="แก้ไข workout"]').click();
+    out.open = [$('we-activity').value, $('we-kcal').value, $('we-use-polar').classList.contains('active')];
+    $('we-activity').value = 'เดินชันลู่'; $('we-activity').dispatchEvent(new Event('change'));
+    out.defaultMet = +$('we-kcal').value === calcBurnKcal(8.8, 40);
+    type('we-speed', '5'); type('we-incline', '10');
+    const met = treadmillWalkMet(5, 10);
+    const box = document.querySelector('#workoutEditModal > div').getBoundingClientRect();
+    out.fits = box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    saveWorkoutEdit();
+    out.saved = [w().id === id, w().name, w().met === met, w().calories_burned === calcBurnKcal(met, 40), w().cal_source, w().session_steps, w().polar_kcal, w().avg_hr];
+    out.stored = JSON.parse(localStorage.getItem('gd_workouts')).find((x) => x.id === id).name;
+    applyPolarExercises([run]);
+    out.synced = [FT.workouts.length, w().name];
+    out.sheet = sheet.map((x) => [x.action, x.workout.id === id, x.workout.name]);
+    openWorkoutEdit(id);
+    out.again = [$('we-activity').value, $('we-speed').value, $('we-incline').value];
+    pickWorkoutEditKcal('polar'); saveWorkoutEdit();
+    out.polar = [w().calories_burned, w().cal_source, w().name];
+
+    // Weights: only the time and the calories, the exercises stay.
+    FT.workouts.push({ id: 5, date: localDateStr(), time: '18:00', name: 'ยกเวท: Squat', icon: 'x', duration_min: 60, calories_burned: calcBurnKcal(3.5, 60), cal_source: 'met', met: 3.5, exercises: [{ exerciseId: 'squat', e1RM: 100 }] });
+    openWorkoutEdit(5);
+    out.noActivity = $('we-activity-box').style.display;
+    type('we-min', '45'); saveWorkoutEdit();
+    const l = FT.workouts.find((x) => x.id === 5);
+    out.lift = [l.name, l.duration_min, l.calories_burned === calcBurnKcal(3.5, 45), l.exercises.length];
+    return out;
+  });
+  assert.deepStrictEqual(r.imported, ['วิ่งลู่', 300, 6400, 1]);
+  assert.deepStrictEqual(r.open, ['วิ่งลู่', '300', true]);
+  assert.ok(r.defaultMet && r.fits);
+  assert.deepStrictEqual(r.saved, [true, 'เดินชันลู่', true, true, 'met', 4400, 300, 130]);
+  assert.strictEqual(r.stored, 'เดินชันลู่');
+  assert.deepStrictEqual(r.synced, [1, 'เดินชันลู่']);
+  assert.deepStrictEqual(r.sheet, [['addWorkout', true, 'วิ่งลู่'], ['updateWorkout', true, 'เดินชันลู่']], 'an edit replaces the row in the sheet');
+  assert.deepStrictEqual(r.again, ['เดินชันลู่', '5', '10']);
+  assert.deepStrictEqual(r.polar, [300, 'override', 'เดินชันลู่']);
+  assert.strictEqual(r.noActivity, 'none');
+  assert.deepStrictEqual(r.lift, ['ยกเวท: Squat', 45, true, 1]);
+  await noErrors(page, 'editing a workout');
+  await page.close();
+});

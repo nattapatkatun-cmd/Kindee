@@ -1827,6 +1827,16 @@ test('Polar sessions complete a waiting weight session, add cardio once, keep ty
   assert.strictEqual(JSON.stringify([c.waiting, c.changed.length, c.seen]), '[1,0,{}]');
 });
 
+test('an incline walk on a treadmill is costed by the ACSM walking equation', () => {
+  const { treadmillWalkMet } = load(['treadmillWalkMet']);
+  // Published worked example: 3.5 mph at 5% is 21.3 mL/kg/min, about 6.1 METs.
+  assert.ok(Math.abs(treadmillWalkMet(3.5 * 1.609, 5) - 6.1) < 0.05);
+  const ref = (kmh, pct) => { const v = kmh * 1000 / 60; return (0.1 * v + 1.8 * v * pct / 100 + 3.5) / 3.5; };
+  assert.ok(Math.abs(treadmillWalkMet(5, 12) - ref(5, 12)) < 0.01);
+  assert.strictEqual(treadmillWalkMet(12, 5), null, 'a running speed is not a walk');
+  assert.strictEqual(treadmillWalkMet(NaN, 5), null);
+});
+
 test('a check-in change is better or worse only for metrics that have a direction', () => {
   const { checkinVerdict } = load(['checkinVerdict']);
   const v = (m) => { const r = checkinVerdict(m); return r.word + '/' + r.tone; };

@@ -491,7 +491,8 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 .workout-name{font-size:14px;font-weight:700;margin-bottom:2px;}
 .workout-meta{font-size:11px;color:var(--text3);}
 .workout-cal{font-size:14px;font-weight:800;color:var(--accent);text-align:right;white-space:nowrap;}
-.workout-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:15px;padding:2px;transition:color 0.2s;margin-left:6px;}
+.workout-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:15px;min-width:40px;min-height:40px;padding:0;transition:color 0.2s;}
+.workout-btns{display:flex;flex-direction:column;flex-shrink:0;margin:-8px -8px -8px 0;}
 .workout-del:hover{color:var(--red);}
 .preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:12px;}
 .preset-btn{padding:9px 8px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;color:var(--text2);font-family:inherit;font-size:12px;font-weight:500;cursor:pointer;text-align:center;transition:all 0.18s;}
@@ -2094,6 +2095,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           Script ต้องรองรับ <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">sheetName</code> parameter<br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"addMeal"</code> → sheet <b>Meals</b><br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"addWorkout"</code> → sheet <b>Workouts</b><br>
+          • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"updateWorkout"</code> → sheet <b>Workouts</b> (ทับแถวที่มี ID เดิม)<br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"addWeight"</code> → sheet <b>WeightLog</b><br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"syncAll"</code> → ระบุ <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">sheetName</code> ใน payload
         </div>
@@ -2202,6 +2204,40 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
     <div style="display:flex;gap:8px;">
       <button onclick="closeFavUseModal()" style="flex:1;padding:11px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;color:var(--text2);font-family:inherit;font-size:14px;cursor:pointer;">ยกเลิก</button>
       <button id="favUseConfirmBtn" onclick="confirmUseFavorite()" style="flex:2;padding:11px;background:var(--accent);border:none;border-radius:12px;color:white;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer;">บันทึกมื้อนี้</button>
+    </div>
+  </div>
+</div>
+
+<!-- EDIT WORKOUT: a session from Polar may carry the wrong activity -->
+<div id="workoutEditModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:999;align-items:center;justify-content:center;padding:16px;">
+  <div role="dialog" aria-modal="true" aria-labelledby="we-title" style="background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:20px;width:100%;max-width:380px;max-height:92vh;max-height:92dvh;overflow-y:auto;">
+    <div style="font-size:16px;font-weight:700;margin-bottom:4px;" id="we-title">แก้ไข workout</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:14px;" id="we-from"></div>
+    <div id="we-activity-box">
+      <div class="input-group"><label class="input-label" for="we-activity">กิจกรรม</label><select class="input-field" id="we-activity" onchange="onWorkoutEditActivity()"></select></div>
+      <div class="input-group"><label class="input-label" for="we-name">ชื่อที่แสดง</label><input class="input-field" id="we-name" type="text" maxlength="60"/></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+      <div><label class="input-label" for="we-min">เวลา (นาที)</label><input class="input-field" id="we-min" type="number" inputmode="numeric" min="0" step="1" oninput="onWorkoutEditInput()"/></div>
+      <div id="we-steps-box"><label class="input-label" for="we-steps">ก้าวระหว่างนี้ (ประมาณ)</label><input class="input-field" id="we-steps" type="number" inputmode="numeric" min="0" step="1" oninput="_wEdit.stepsTyped=this.value!==''"/></div>
+    </div>
+    <div id="we-treadmill" style="margin-bottom:12px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div><label class="input-label" for="we-speed">ความเร็ว (กม./ชม.)</label><input class="input-field" id="we-speed" type="number" inputmode="decimal" min="0" step="0.1" oninput="onWorkoutEditInput()"/></div>
+      <div><label class="input-label" for="we-incline">ความชัน (%)</label><input class="input-field" id="we-incline" type="number" inputmode="decimal" min="0" step="0.5" oninput="onWorkoutEditInput()"/></div>
+      </div>
+      <div style="font-size:11px;color:var(--text3);line-height:1.6;margin-top:6px;">ใส่ค่าเฉลี่ยจากหน้าจอลู่ แคลอรี่จะใกล้จริงขึ้น ถ้าจับราวแล้วเอนตัว จะเผาน้อยกว่าที่คำนวณ</div>
+    </div>
+    <div class="input-label">แคลอรี่ที่เผา</div>
+    <div style="display:flex;gap:8px;margin-bottom:8px;">
+      <button type="button" class="seg-pill" id="we-use-met" style="flex:1;" onclick="pickWorkoutEditKcal('met')"></button>
+      <button type="button" class="seg-pill" id="we-use-polar" style="flex:1;" onclick="pickWorkoutEditKcal('polar')"></button>
+    </div>
+    <input class="input-field" id="we-kcal" type="number" inputmode="numeric" min="0" step="1" aria-label="แคลอรี่ที่เผา" oninput="_wEdit.kcal='typed';drawWorkoutEditKcal()"/>
+    <div id="we-note" style="font-size:11px;color:var(--text3);line-height:1.6;margin:6px 0 14px;"></div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" onclick="closeWorkoutEdit()" style="flex:1;padding:12px;background:var(--surface2);border:1px solid var(--border);border-radius:12px;color:var(--text2);font-family:inherit;font-size:14px;cursor:pointer;">ยกเลิก</button>
+      <button type="button" onclick="saveWorkoutEdit()" class="btn-primary" style="flex:2;margin:0;">บันทึกการแก้ไข</button>
     </div>
   </div>
 </div>
@@ -3525,7 +3561,7 @@ function openDeepLink() {
   history.replaceState(null, '', location.pathname + location.search);
   if (!Object.prototype.hasOwnProperty.call(DEEP_LINKS, m[1])) return;
   var to = DEEP_LINKS[m[1]];
-  window.closeChat(); closeQuickLogSheet();
+  window.closeChat(); closeQuickLogSheet(); closeWorkoutEdit();
   var hub = document.getElementById('hub-add-overlay'); if (hub) hub.remove();
   if (to[0] === 'dashboard') dashGoToday();   // it may have been left on a past day
   showPage(to[0]);
@@ -8284,11 +8320,13 @@ function autoSync(meal) {
   }).catch(function(e){ console.error('autoSync meal failed:', e); });
 }
 
-function autoSyncWorkout(w) {
+// `updateWorkout` replaces the row with this id. A script from before v4.3 ignores it, where a second
+// `addWorkout` would have added a second row.
+function autoSyncWorkout(w, edited) {
   if(!S.webhook) return;
   fetch('https://kindee.ojo0308.workers.dev/', {
     method:'POST', headers:{'Content-Type':'application/json','x-target-url':S.webhook},
-    body:JSON.stringify({action:'addWorkout', sheetName:'Workouts', workout:w})
+    body:JSON.stringify({action:edited ? 'updateWorkout' : 'addWorkout', sheetName:'Workouts', workout:w})
   }).catch(function(e){ console.error('autoSync workout failed:', e); });
 }
 
@@ -9708,6 +9746,10 @@ function workoutHrBadge(w) {
   var c = hrZoneColor(z.zone);
   return ' • <span style="color:'+c+';font-weight:600;">❤️ '+w.avg_hr+' bpm · Z'+z.zone+' '+z.label+'</span>';
 }
+function workoutButtonsHtml(w) {
+  var b = function(label, icon, fn){ return '<button class="workout-del" aria-label="' + label + '" onclick="' + fn + '(' + w.id + ')">' + icon + '</button>'; };
+  return '<div class="workout-btns">' + (w.polar_pending ? '' : b('แก้ไข workout', '✏️', 'openWorkoutEdit')) + b('ลบ workout', '🗑️', 'delWorkout') + '</div>';
+}
 // A weight session saved without a duration waits for Polar; the tap is the way out if it never comes.
 function workoutMetaHtml(w) {
   if (w.polar_pending) {
@@ -9727,12 +9769,12 @@ function fillPendingWorkout(id) {
   saveChangedWorkouts([w]);
   updateFitnessUI();
 }
-function saveChangedWorkouts(list) {
+function saveChangedWorkouts(list, edited) {
   localStorage.setItem('gd_workouts', JSON.stringify(FT.workouts));
   list.forEach(function(w){
     if (typeof clearEffectiveGoalSnapshot === 'function') clearEffectiveGoalSnapshot(w.date);
     fbWrite('workout', 'save', w);
-    if (S.webhook) autoSyncWorkout(w);
+    if (S.webhook) autoSyncWorkout(w, edited);
   });
 }
 
@@ -9885,6 +9927,124 @@ function addWorkout() {
       : ('บันทึก workout สำเร็จ 🔥 → วันนี้ (' + savedDate + ')'),
     'success'
   );
+}
+
+// ── Editing a saved workout ────────────────────────────────────
+// Polar names the session after the profile picked on the watch, which may not be what was done.
+// Its id and polar_id stay, so the next sync neither adds it again nor puts the old values back.
+var _wEdit = null;
+// Walking on a treadmill, METs from its speed and slope: the ACSM walking equation,
+// VO2 = 0.1 × m/min + 1.8 × m/min × slope + 3.5, over 3.5 mL/kg/min.
+function treadmillWalkMet(kmh, inclinePct) {
+  if (!(kmh >= 1 && kmh <= 8) || !(inclinePct >= 0 && inclinePct <= 40)) return null;
+  var v = kmh * 1000 / 60;
+  return Math.round((0.1 * v + 1.8 * v * inclinePct / 100 + 3.5) / 3.5 * 100) / 100;
+}
+function stepsForActivity(preset, min) {
+  if (!preset || !preset.isStepBased) return 0;
+  return Math.round(min * (/วิ่ง/.test(preset.name) ? CADENCE_SPM.run : CADENCE_SPM.walk));
+}
+// What Polar measured, also after it was replaced. Sessions imported before polar_kcal was
+// stored still have it as their own value, or in the last sync.
+function polarKcalOf(w) {
+  if (!w.polar_id || (w.exercises && w.exercises.length)) return 0;
+  if (w.polar_kcal > 0) return w.polar_kcal;
+  var x = safeJSON('gd_polar_exercises', []).find(function(e){ return e.id === w.polar_id; });
+  return x && x.kcal > 0 ? x.kcal : 0;
+}
+function openWorkoutEdit(id) {
+  var w = FT.workouts.find(function(x){ return x.id === id; });
+  if (!w || w.polar_pending) return;
+  var lifted = !!(w.exercises && w.exercises.length), el = function(k){ return document.getElementById('we-' + k); };
+  var choices = PRESETS.filter(function(p){ return p.name !== 'ยกเวท' && p.name !== 'Body Weight'; });
+  var preset = choices.find(function(p){ return p.name === (w.activity || w.name); });
+  // An activity the app has no name for keeps its own MET.
+  if (!preset) preset = { name: '', icon: w.icon, met: +w.met || 4, isStepBased: false };
+  _wEdit = { id: id, lifted: lifted, polar: polarKcalOf(w), preset: preset, kept: preset.name ? null : preset, choices: choices,
+    kcal: w.cal_source === 'override' ? 'typed' : 'met' };
+  if (_wEdit.polar && _wEdit.kcal === 'typed' && w.calories_burned === _wEdit.polar) _wEdit.kcal = 'polar';
+  // Steps that match no estimate were typed, and are left alone.
+  var steps = +w.session_steps || 0;
+  _wEdit.stepsTyped = steps > 0 && Math.abs(steps - stepsForActivity(preset, w.duration_min)) > 50;
+  el('activity').innerHTML = (_wEdit.kept ? '<option value="">' + escapeHTML(w.icon + ' ' + w.name) + '</option>' : '') +
+    choices.map(function(p){ return '<option value="' + p.name + '">' + p.icon + ' ' + p.name + '</option>'; }).join('');
+  el('activity').value = preset.name;
+  el('name').value = w.name; el('min').value = w.duration_min; el('steps').value = steps || '';
+  el('speed').value = w.speed_kmh || ''; el('incline').value = w.incline_pct != null ? w.incline_pct : '';
+  el('kcal').value = w.calories_burned;
+  el('from').textContent = w.date + ' · ' + w.time + (w.polar_id ? ' · จาก Polar' : '');
+  el('activity-box').style.display = lifted ? 'none' : '';
+  _wEdit.wasMet = +w.met || preset.met;
+  drawWorkoutEdit();
+  document.getElementById('workoutEditModal').style.display = 'flex';
+}
+function closeWorkoutEdit() { document.getElementById('workoutEditModal').style.display = 'none'; _wEdit = null; }
+function workoutEditMet() {
+  if (_wEdit.lifted) return _wEdit.wasMet;
+  var n = function(id){ var v = document.getElementById(id).value; return v === '' ? NaN : +v; };
+  var incline = n('we-incline');
+  var walk = /^เดิน/.test(_wEdit.preset.name) ? treadmillWalkMet(n('we-speed'), isNaN(incline) && _wEdit.preset.name === 'เดินลู่' ? 0 : incline) : null;
+  return walk || _wEdit.preset.met;
+}
+function onWorkoutEditActivity() {
+  var name = document.getElementById('we-activity').value, old = _wEdit.preset;
+  _wEdit.preset = _wEdit.choices.find(function(p){ return p.name === name; }) || _wEdit.kept;
+  var nameEl = document.getElementById('we-name');
+  if (name && (nameEl.value.trim() === old.name || !old.name || !nameEl.value.trim())) nameEl.value = name;
+  // Polar worked its number out for the activity that was wrong.
+  _wEdit.kcal = 'met';
+  onWorkoutEditInput();
+}
+function onWorkoutEditInput() {
+  if (!_wEdit.stepsTyped) document.getElementById('we-steps').value = stepsForActivity(_wEdit.preset, +document.getElementById('we-min').value || 0) || '';
+  // Speed or slope typed: the formula is what the user is after.
+  var ae = document.activeElement;
+  if (ae && (ae.id === 'we-speed' || ae.id === 'we-incline')) _wEdit.kcal = 'met';
+  drawWorkoutEdit();
+}
+function pickWorkoutEditKcal(which) { _wEdit.kcal = which; drawWorkoutEditKcal(); }
+function drawWorkoutEdit() {
+  document.getElementById('we-treadmill').style.display = !_wEdit.lifted && /^เดิน/.test(_wEdit.preset.name) ? '' : 'none';
+  document.getElementById('we-steps-box').style.display = _wEdit.preset.isStepBased || _wEdit.stepsTyped ? '' : 'none';
+  drawWorkoutEditKcal();
+}
+function drawWorkoutEditKcal() {
+  var met = workoutEditMet(), byMet = calcBurnKcal(met, +document.getElementById('we-min').value || 0);
+  var metBtn = document.getElementById('we-use-met'), polarBtn = document.getElementById('we-use-polar');
+  metBtn.textContent = 'สูตรกินดี ' + byMet; polarBtn.textContent = 'Polar ' + _wEdit.polar;
+  polarBtn.style.display = _wEdit.polar ? '' : 'none';
+  metBtn.classList.toggle('active', _wEdit.kcal === 'met'); polarBtn.classList.toggle('active', _wEdit.kcal === 'polar');
+  if (_wEdit.kcal !== 'typed') document.getElementById('we-kcal').value = _wEdit.kcal === 'met' ? byMet : _wEdit.polar;
+  document.getElementById('we-note').textContent = 'สูตรคิดจาก MET ' + met + ' × น้ำหนักตัว × เวลา' +
+    (_wEdit.polar ? ' ส่วน Polar คิดจากชีพจรและกิจกรรมที่เลือกบนนาฬิกา' : '');
+}
+function saveWorkoutEdit() {
+  var w = _wEdit && FT.workouts.find(function(x){ return x.id === _wEdit.id; });
+  if (!w) return closeWorkoutEdit();
+  var val = function(k){ return document.getElementById('we-' + k).value; };
+  var min = Math.round(+val('min')), kcal = Math.round(+val('kcal')), name = val('name').trim();
+  if (!(min > 0 && min <= 1440)) { showToast('กรุณาใส่เวลา (นาที)', 'error'); return; }
+  if (!(kcal > 0 && kcal < 20000)) { showToast('กรุณาใส่แคลที่เผา', 'error'); return; }
+  if (!_wEdit.lifted && !name) { showToast('กรุณาใส่ชื่อกิจกรรม', 'error'); return; }
+  var walk = !_wEdit.lifted && /^เดิน/.test(_wEdit.preset.name), speed = +val('speed'), incline = +val('incline');
+  if (walk && speed && !(speed >= 1 && speed <= 8)) { showToast('ความเร็วเดินควรอยู่ระหว่าง 1–8 กม./ชม.', 'error'); return; }
+  if (walk && !(incline >= 0 && incline <= 40)) { showToast('ความชันควรอยู่ระหว่าง 0–40%', 'error'); return; }
+  if (walk && !speed && incline > 0) { showToast('ใส่ความเร็วด้วย จึงจะคิดความชันได้', 'error'); return; }
+  var met = workoutEditMet();
+  w.duration_min = min; w.calories_burned = kcal; w.met = met;
+  w.cal_source = _wEdit.kcal !== 'polar' && Math.abs(kcal - calcBurnKcal(met, min)) <= 1 ? 'met' : 'override';
+  w.session_steps = Math.max(0, Math.round(+val('steps')) || 0);
+  if (_wEdit.polar) w.polar_kcal = _wEdit.polar;
+  if (!_wEdit.lifted) {
+    w.name = name; w.icon = _wEdit.preset.icon;
+    if (_wEdit.preset.name) w.activity = _wEdit.preset.name;
+    delete w.speed_kmh; delete w.incline_pct;
+    if (walk && speed) { w.speed_kmh = speed; if (val('incline') !== '') w.incline_pct = incline; }
+  }
+  saveChangedWorkouts([w], true);
+  closeWorkoutEdit();
+  updateFitnessUI();
+  showToast('แก้ไข workout แล้ว ✅', 'success');
 }
 
 function delWorkout(id) {
@@ -10132,7 +10292,7 @@ function updateFitnessUI() {
         '<div class="workout-info"><div class="workout-name">'+escapeHTML(w.name)+'</div>'+
         '<div class="workout-meta">'+workoutMetaHtml(w)+'</div></div>'+
         '<div class="workout-cal">'+(w.polar_pending ? '—' : w.calories_burned)+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div>'+
-        '<button class="workout-del" onclick="delWorkout('+w.id+')">🗑️</button></div>';
+        workoutButtonsHtml(w)+'</div>';
     }).join('');
   }
   if (FT._historyOpen) renderWorkoutHistory();
@@ -10182,7 +10342,7 @@ function renderWorkoutHistory() {
         '<div class="workout-info"><div class="workout-name">'+escapeHTML(w.name)+'</div>'+
         '<div class="workout-meta">'+workoutMetaHtml(w)+'</div></div>'+
         '<div class="workout-cal">'+(w.polar_pending ? '—' : w.calories_burned)+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div>'+
-        '<button class="workout-del" onclick="delWorkout('+w.id+')">🗑️</button></div>';
+        workoutButtonsHtml(w)+'</div>';
     }).join('');
     return '<div style="margin-bottom:14px;">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;color:var(--text2);margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid var(--border,#2a2a2a);">'+
@@ -15777,6 +15937,7 @@ function mergePolarExercises(workouts, seen, exercises, opts) {
         cal_source: x.kcal ? 'override' : 'met', met: met,
         session_steps: spm * x.min, avg_hr: x.avgHr, polar_id: x.id
       };
+      if (x.kcal) target.polar_kcal = x.kcal;
       list.push(target); added++;
     }
     linked[x.id] = true;
