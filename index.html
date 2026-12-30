@@ -14138,8 +14138,13 @@ function _fillSleepForm(d) {
     var el=document.getElementById(id); if(el) el.value='';
   });
   if(!d) return;
-  if(d.hours){var h=Math.floor(d.hours),m2=Math.round((d.hours-h)*60);document.getElementById('sleep-hours').value=h;document.getElementById('sleep-minutes').value=m2>0?m2:'';}
-  if(d.timeInBed){var tibH2=Math.floor(d.timeInBed),tibM2=Math.round((d.timeInBed-tibH2)*60);document.getElementById('sleep-tib-h').value=tibH2;document.getElementById('sleep-tib-m').value=tibM2>0?tibM2:'';}
+  // 0 minutes is written out: left empty, the field shows its example number instead.
+  [[d.hours,'sleep-hours','sleep-minutes'],[d.timeInBed,'sleep-tib-h','sleep-tib-m']].forEach(function(f){
+    if(!f[0]) return;
+    var mins=Math.round(f[0]*60);
+    document.getElementById(f[1]).value=Math.floor(mins/60);
+    document.getElementById(f[2]).value=mins%60;
+  });
   if(d.deepSleep){document.getElementById('sleep-deep-h').value=Math.floor(d.deepSleep/60);document.getElementById('sleep-deep-m').value=d.deepSleep%60;}
   if(d.remSleep){document.getElementById('sleep-rem-h').value=Math.floor(d.remSleep/60);document.getElementById('sleep-rem-m').value=d.remSleep%60;}
   if(d.rhr) document.getElementById('sleep-rhr').value=d.rhr;

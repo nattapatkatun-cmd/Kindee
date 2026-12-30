@@ -1277,6 +1277,23 @@ test('the plan for the phone reminders waits for the cloud, matches the screen a
   await page.close();
 });
 
+test('a night of whole hours shows 0 minutes, not the grey example number', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(() => {
+    const v = (id) => document.getElementById(id).value, out = [];
+    // 3.999 h is 4:00, not 3:60
+    [[4, 4.33], [3.999, 5], [4.2, 4.5]].forEach(([hours, timeInBed]) => {
+      _fillSleepForm({ hours, timeInBed });
+      out.push([v('sleep-hours'), v('sleep-minutes'), v('sleep-tib-h'), v('sleep-tib-m')].join(' '));
+    });
+    _fillSleepForm({ rhr: 58 });
+    out.push(v('sleep-hours') + v('sleep-minutes'));
+    return out;
+  });
+  assert.deepStrictEqual(r, ['4 0 4 20', '4 0 5 0', '4 12 4 30', '']);
+  await noErrors(page, 'whole hours');
+  await page.close();
+});
 test('a short night Polar skipped comes from Samsung Health at once, and Polar still wins', async () => {
   const page = await openApp(browser, buildSeed());
   const r = await page.evaluate(async ([src, sample]) => {
