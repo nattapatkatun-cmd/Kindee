@@ -1732,7 +1732,8 @@ test('two photos of one angle can be compared by sliding, with that day\'s numbe
   await page.waitForTimeout(200);
   const before = await page.evaluate(() => document.querySelectorAll('#vp-cmp-body img').length);
   assert.strictEqual(before, 0, 'no image is loaded until it is opened');
-  await page.click('#vp-compare > summary');
+  // Clicked in the page: in CI the sign-in overlay covers it.
+  await page.evaluate(() => document.querySelector('#vp-compare > summary').click());
   await page.waitForSelector('#vp-cmp-before');
   const r = await page.evaluate(() => {
     const slider = document.querySelector('#vp-cmp-body input[type=range]');
