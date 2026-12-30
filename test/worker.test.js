@@ -27,11 +27,11 @@ function loadWorker() {
 
 function fakeKV(initial) {
   const store = new Map(Object.entries(initial || {}));
-  return { store, get: async (k) => (store.has(k) ? store.get(k) : null), put: async (k, v) => { store.set(k, String(v)); } };
+  return { store, get: async (k) => (store.has(k) ? store.get(k) : null), put: async (k, v) => { store.set(k, String(v)); }, delete: async (k) => { store.delete(k); } };
 }
 
 // Routes fetch() by URL. `gemini` is a queue of Gemini responses, one per call.
-function installFetch({ verified = true, allowed = true, gemini = [] }) {
+function installFetch({ verified = true, allowed = true, allowStatus, gemini = [] }) {
   const calls = { gemini: [], bodies: [] };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
@@ -41,7 +41,7 @@ function installFetch({ verified = true, allowed = true, gemini = [] }) {
       return new Response(JSON.stringify({ users }), { status: 200 });
     }
     if (u.includes('firestore.googleapis.com')) {
-      return new Response('{}', { status: allowed ? 200 : 404 });
+      return new Response('{}', { status: allowStatus || (allowed ? 200 : 404) });
     }
     if (u.includes('generativelanguage')) {
       const key = new URL(u).searchParams.get('key');
@@ -383,4 +383,17 @@ test('Polar: a revoked token drops the link so the app asks to reconnect', async
     assert.strictEqual((await res.json()).error, 'not_connected');
     assert.ok(!kv.store.has('polar:uid-1'));
   } finally { f.restore(); }
+});
+
+test('a Firestore quota error is not "not allowed", and a confirmed account keeps working through it', async () => {
+  const worker = await loadWorker(), kv = fakeKV();
+  const call = async (opts) => {
+    const net = installFetch(Object.assign({ gemini: [OK] }, opts));
+    try { const res = await worker.fetch(aiRequest(), env(kv)); return [res.status, (await res.json()).error, net.calls.gemini.length]; } finally { net.restore(); }
+  };
+  assert.deepStrictEqual(await call({ allowStatus: 429 }), [503, 'allowlist_unavailable', 0], 'never confirmed: no AI, and the real reason');
+  assert.deepStrictEqual(await call({}), [200, undefined, 1]);
+  assert.deepStrictEqual(await call({ allowStatus: 429 }), [200, undefined, 1]);
+  assert.deepStrictEqual(await call({ allowed: false }), [403, 'not_allowed', 0], 'removed from the list');
+  assert.deepStrictEqual(await call({ allowStatus: 429 }), [503, 'allowlist_unavailable', 0], 'and forgotten');
 });

@@ -40,7 +40,7 @@ const GEMINI_BUDGET_MS = 60000;
 const FIREBASE_PROJECT_ID = 'kindee-f0cc1';
 // bump ทุกครั้งที่แก้ไฟล์นี้ — เปิด https://kindee.ojo0308.workers.dev/health
 // ในเบราว์เซอร์แล้วเทียบเลขนี้ เพื่อเช็คว่าโค้ดบน Cloudflare ตรงกับ repo หรือยัง
-const WORKER_VERSION = '2026-12-25.3';
+const WORKER_VERSION = '2026-12-30.1';
 
 export default {
   async fetch(request, env) {
@@ -111,7 +111,14 @@ async function handleGemini(request, env, cors) {
   // token นั้น ไม่ต้องมี service account) allowedEmails/{email} มีแค่เจ้าของ
   // อีเมลนั้นอ่านได้เอง ตรงกับ rules ฝั่ง Firestore พอดี — เจตนาเดียวกัน
   // ป้องกันคนที่มีแค่ลิงก์สมัครใช้ AI ได้โดยไม่ได้รับอนุญาต
-  const allowed = await checkAllowlist(idToken, user.email, env);
+  const allowed = await isAllowed(idToken, user, env);
+  if (allowed === null) {
+    return json(
+      { error: 'allowlist_unavailable', message: 'เช็กสิทธิ์กับ Firebase ไม่ได้ชั่วคราว (โควตาอ่านรายวันอาจเต็ม รีเซ็ตประมาณ 15:00 น.) สิทธิ์ของคุณไม่ได้หาย — ลองใหม่ภายหลัง' },
+      503,
+      cors
+    );
+  }
   if (!allowed) {
     return json(
       { error: 'not_allowed', message: 'บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน (อยู่ระหว่างช่วงทดสอบปิด) — ติดต่อผู้ดูแลเพื่อขอสิทธิ์' },
@@ -251,16 +258,31 @@ async function verifyFirebaseToken(idToken, env) {
   }
 }
 
-async function checkAllowlist(idToken, email, env) {
+// true / false from Firestore; null = it could not answer (daily read quota used up, outage).
+async function checkAllowlist(idToken, email) {
   if (!email) return false;
   const docId = encodeURIComponent(email.toLowerCase());
   const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/allowedEmails/${docId}`;
   try {
     const resp = await fetch(url, { headers: { Authorization: `Bearer ${idToken}` } });
-    return resp.ok; // 200 = doc exists + readable per rules · 404/403 = not on the list
+    if (resp.ok) return true; // 200 = doc exists + readable per rules · 404/403 = not on the list
+    return resp.status === 429 || resp.status >= 500 ? null : false;
   } catch (e) {
-    return false; // fail closed — network hiccup should not grant free AI access
+    return null;
   }
+}
+
+// While Firestore cannot answer, an account it confirmed in the last 30 days keeps working; any
+// other is refused. A clear "no" always wins and forgets the account.
+async function isAllowed(idToken, user, env) {
+  const key = `allowed:${user.uid}`;
+  const now = await checkAllowlist(idToken, user.email);
+  if (!env.QUOTA) return now;
+  const before = await env.QUOTA.get(key).catch(() => null);
+  if (now === null) return before === user.email.toLowerCase() ? true : null;
+  if (now && !before) await env.QUOTA.put(key, user.email.toLowerCase(), { expirationTtl: 30 * 86400 }).catch(() => {});
+  if (!now && before) await env.QUOTA.delete(key).catch(() => {});
+  return now;
 }
 
 // Gemini 3 defaults thinking to a high level when none is set, which can delay the first token
