@@ -2095,6 +2095,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
           Script ต้องรองรับ <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">sheetName</code> parameter<br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"addMeal"</code> → sheet <b>Meals</b><br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"addWorkout"</code> → sheet <b>Workouts</b><br>
+          • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"updateWorkout"</code> → sheet <b>Workouts</b> (ทับแถวที่มี ID เดิม)<br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"addWeight"</code> → sheet <b>WeightLog</b><br>
           • action: <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">"syncAll"</code> → ระบุ <code style="background:var(--surface);padding:1px 5px;border-radius:4px;">sheetName</code> ใน payload
         </div>
@@ -8319,11 +8320,13 @@ function autoSync(meal) {
   }).catch(function(e){ console.error('autoSync meal failed:', e); });
 }
 
-function autoSyncWorkout(w) {
+// `updateWorkout` replaces the row with this id. A script from before v4.3 ignores it, where a second
+// `addWorkout` would have added a second row.
+function autoSyncWorkout(w, edited) {
   if(!S.webhook) return;
   fetch('https://kindee.ojo0308.workers.dev/', {
     method:'POST', headers:{'Content-Type':'application/json','x-target-url':S.webhook},
-    body:JSON.stringify({action:'addWorkout', sheetName:'Workouts', workout:w})
+    body:JSON.stringify({action:edited ? 'updateWorkout' : 'addWorkout', sheetName:'Workouts', workout:w})
   }).catch(function(e){ console.error('autoSync workout failed:', e); });
 }
 
@@ -9766,12 +9769,12 @@ function fillPendingWorkout(id) {
   saveChangedWorkouts([w]);
   updateFitnessUI();
 }
-function saveChangedWorkouts(list, noSheet) {
+function saveChangedWorkouts(list, edited) {
   localStorage.setItem('gd_workouts', JSON.stringify(FT.workouts));
   list.forEach(function(w){
     if (typeof clearEffectiveGoalSnapshot === 'function') clearEffectiveGoalSnapshot(w.date);
     fbWrite('workout', 'save', w);
-    if (S.webhook && !noSheet) autoSyncWorkout(w);
+    if (S.webhook) autoSyncWorkout(w, edited);
   });
 }
 
@@ -10038,7 +10041,6 @@ function saveWorkoutEdit() {
     delete w.speed_kmh; delete w.incline_pct;
     if (walk && speed) { w.speed_kmh = speed; if (val('incline') !== '') w.incline_pct = incline; }
   }
-  // Not sent to the Google Sheet: it only knows how to add a workout, so this would be a second row.
   saveChangedWorkouts([w], true);
   closeWorkoutEdit();
   updateFitnessUI();

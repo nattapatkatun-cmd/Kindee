@@ -1763,7 +1763,7 @@ test('a Polar session logged as the wrong activity can be corrected, and a sync 
   const r = await page.evaluate(() => {
     const out = {}, $ = (id) => document.getElementById(id), sheet = [];
     const real = window.fetch;
-    window.fetch = (u, o) => { if (o && /addWorkout/.test(o.body || '')) sheet.push(o.body); return real(u, o); };
+    window.fetch = (u, o) => { if (o && /Workouts/.test(o.body || '')) sheet.push(JSON.parse(o.body)); return real(u, o); };
     const type = (id, v) => { $(id).focus(); $(id).value = v; $(id).dispatchEvent(new Event('input')); };
     const run = { id: 'P1', start: localDateStr() + 'T07:00:00', min: 40, kcal: 300, avgHr: 130, sport: 'RUNNING', detail: 'TREADMILL_RUNNING' };
     localStorage.setItem('gd_polar_exercises', JSON.stringify([run]));
@@ -1785,7 +1785,8 @@ test('a Polar session logged as the wrong activity can be corrected, and a sync 
     out.saved = [w().id === id, w().name, w().met === met, w().calories_burned === calcBurnKcal(met, 40), w().cal_source, w().session_steps, w().polar_kcal, w().avg_hr];
     out.stored = JSON.parse(localStorage.getItem('gd_workouts')).find((x) => x.id === id).name;
     applyPolarExercises([run]);
-    out.synced = [FT.workouts.length, w().name, sheet.length];
+    out.synced = [FT.workouts.length, w().name];
+    out.sheet = sheet.map((x) => [x.action, x.workout.id === id, x.workout.name]);
     openWorkoutEdit(id);
     out.again = [$('we-activity').value, $('we-speed').value, $('we-incline').value];
     pickWorkoutEditKcal('polar'); saveWorkoutEdit();
@@ -1805,7 +1806,8 @@ test('a Polar session logged as the wrong activity can be corrected, and a sync 
   assert.ok(r.defaultMet && r.fits);
   assert.deepStrictEqual(r.saved, [true, 'เดินชันลู่', true, true, 'met', 4400, 300, 130]);
   assert.strictEqual(r.stored, 'เดินชันลู่');
-  assert.deepStrictEqual(r.synced, [1, 'เดินชันลู่', 1], 'no second row, here or in the sheet');
+  assert.deepStrictEqual(r.synced, [1, 'เดินชันลู่']);
+  assert.deepStrictEqual(r.sheet, [['addWorkout', true, 'วิ่งลู่'], ['updateWorkout', true, 'เดินชันลู่']], 'an edit replaces the row in the sheet');
   assert.deepStrictEqual(r.again, ['เดินชันลู่', '5', '10']);
   assert.deepStrictEqual(r.polar, [300, 'override', 'เดินชันลู่']);
   assert.strictEqual(r.noActivity, 'none');

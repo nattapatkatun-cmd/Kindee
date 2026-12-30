@@ -147,7 +147,7 @@ and `test/fixtures/watch/`, which both sides' tests read. The watch app is teste
 `cd android && ./gradlew :core:test :wear:testDebugUnitTest :phone:testDebugUnitTest`.
 
 **An edited Polar session keeps its `id` and `polar_id`.** They are what stops the next sync from adding it again. Polar's own
-calories stay in `polar_kcal`. Edits are not sent to the Google Sheet: `addWorkout` might add a second row.
+calories stay in `polar_kcal`. Edits go to the Google Sheet as `updateWorkout`, never as a second `addWorkout`, which adds a row in older scripts.
 
 **AI output is never trusted for numbers the app can compute.** The sleep score is
 recomputed and overwrites whatever the model returned. Prompts must not ask the model to
