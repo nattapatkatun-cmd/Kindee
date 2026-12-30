@@ -120,7 +120,8 @@ class MainActivity : ComponentActivity() {
             val wanted = if (available) app.reader.wanted() else emptySet()
             val ready = signedIn && granted.any { it in HEART || it == WEIGHT }
             state = ScreenState(app.configured, available, signedIn, granted, wanted, app.sync.report(), busy = ready,
-                canNotify = app.alerts.allowed(), reminders = app.alerts.settings(), version = app.updates.version, update = app.updates.known(), updating = updating)
+                canNotify = app.alerts.allowed(), reminders = app.alerts.settings(), version = app.updates.version, update = app.updates.known(), updating = updating,
+                extras = if (available) app.reader.extras() else emptySet())
             launch { app.updates.look().let { state = state.copy(update = it) } }
             if (signedIn) {
                 SyncWorker.schedule(this@MainActivity)
@@ -136,7 +137,7 @@ class MainActivity : ComponentActivity() {
 
     /** After two refusals the system shows nothing, so the second time goes to the settings. */
     private fun allow() {
-        if (asked) startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) else ask.launch(state.wanted)
+        if (asked) startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)) else ask.launch(state.wanted + state.extras)
         asked = true
     }
 

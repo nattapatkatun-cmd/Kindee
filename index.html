@@ -265,6 +265,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 
 /* ── Label chips & Mode buttons ── */
 .label-row{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:12px;}
+.quicklog-often{display:inline-block;font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-dim);border-radius:6px;padding:1px 7px;margin:2px 0 1px;}
 .label-btn{padding:6px 13px;border-radius:20px;border:1px solid var(--border-md);background:var(--surface2);color:var(--text2);font-family:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:all 0.18s;}
 .label-btn.active{background:var(--accent);border-color:var(--accent);color:white;font-weight:700;}
 .mode-btn{flex:1;padding:10px 8px;background:var(--surface2);border:1px solid var(--border-md);border-radius:var(--radius-input);color:var(--text2);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:all 0.2s;}
@@ -610,6 +611,11 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
 .plan-strip-foot .link-btn{min-height:36px;}
 .sleep-sum{display:grid;grid-template-columns:1fr 1fr;gap:14px 12px;}
 .sleep-sum span{display:block;font-size:12px;color:var(--text2);}
+.vt-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0;font-size:14px;}
+.vt-row span{font-size:12px;color:var(--text2);}
+.vt-row b{font-size:20px;white-space:nowrap;}
+#vitals-signal{margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--surface2);font-size:13px;line-height:1.6;}
+#vitals-signal.strong{background:var(--ck-warn-bg);}
 .sleep-sum b{display:block;font-size:22px;font-weight:700;line-height:1.35;}
 .tap-card{cursor:pointer;}
 .tap-card::after{content:'›';position:absolute;right:16px;top:12px;font-size:20px;line-height:1;color:var(--text3);}
@@ -1645,6 +1651,7 @@ select.input-field{background-image:url("data:image/svg+xml,%3Csvg xmlns='http:/
         <div id="weekly-review-body"><div style="text-align:center;padding:18px 0;color:var(--text3);font-size:12px;">กำลังคำนวณ...</div></div>
       </div>
 
+      <div class="card" id="vitals-card" style="display:none;"></div>
       <div id="ft-chart-section">
       <div class="card">
         <div class="card-title" style="margin-bottom:8px;">แคล + เวลา (7 วันล่าสุด) <span style="font-size:11px;color:var(--text3);font-weight:400;">แกนซ้าย=kcal แกนขวา=นาที</span></div>
@@ -4756,7 +4763,7 @@ function generateMorningRecovery() {
     hrvLine +
     consLine +
     (sd.respRate?'- Respiratory Rate: '+sd.respRate+' br/min'+(sd.respRate>18?' (สูงกว่าปกติ)':' (ปกติ)')+'\n':'') +
-    polarLine + strainTrendLine + bedtimeTrendLine + sleepDebtLine +
+    polarLine + strainTrendLine + bedtimeTrendLine + sleepDebtLine + vitalsPromptText() +
     (sd.polarStrain!=null&&sd.polarTolerance!=null?'\n[Polar Load Guidance] ใช้ข้อมูล Polar เป็น context เสริมสำหรับ recommendation เท่านั้น (ไม่นำมาคำนวณ Sleep Score): ถ้า Strain > Tolerance → เอียงไป Maintain หรือ Rest แม้ Recovery ดี; ถ้า Strain <= Tolerance → ใช้ Sleep Score ตัดสิน Push/Maintain/Rest ตามปกติ; ถ้ามี Load Trend ข้างต้นและเป็น overreaching ให้เอียงไป Rest เสมอ\n':'')+
     '\nตอบด้วย JSON เท่านั้น ห้ามมี markdown code block หรือ backtick:\n' +
     '{ "sleepScore":<ตัวเลข 0-100 ที่คำนวณจาก rubric>, "scoreLabel":"Peak"|"Good"|"Fair"|"Poor", "score":"Optimal"|"Moderate"|"Poor", "emoji":"green_circle"|"yellow_circle"|"red_circle", "pillars":{"duration":<0-100>,"efficiency":<0-100>,"stages":<0-100>,"physio":<0-100>,"consistency":<0-100 หรือ null ถ้าไม่มีข้อมูล>}, "headline":"สรุป 1 บรรทัดเป็นภาษาไทย ห้ามระบุตัวเลขคะแนนรวม พูดเชิงคุณภาพเท่านั้น", "detail":"อธิบาย 2-3 ประโยคภาษาไทย ว่า metric ไหนดึงคะแนนขึ้นหรือลง รวมถึง Load Trend ถ้ามี ห้ามระบุตัวเลขคะแนนรวม", "strengths":"bullet list ภาษาไทย (ขึ้นต้นด้วย • ) อธิบายว่าทำไม metric แต่ละตัวถึงดี รวมหลักการ physiology สั้น ๆ ใช้ **ตัวหนา** สำหรับชื่อ metric", "improvements":"bullet list ภาษาไทย (ขึ้นต้นด้วย • ) คำแนะนำเชิงปฏิบัติสำหรับ pillar ที่ยังอ่อน ใช้ **ตัวหนา** สำหรับชื่อ metric", "sleep_actions":{"consistency_tip":"ถ้า Consistency ต่ำกว่า 70 ให้แนะนำเวลาเข้านอน-ตื่นเป้าหมายที่ควรรักษาไว้เป็นกิจวัตร มิฉะนั้นใส่ null — ส่วนเวลาเข้านอนเป้าหมาย แผนล้าง sleep debt และ action ของ pillar ที่อ่อน แอปคำนวณเองแบบ deterministic ห้ามใส่มา"}, "recommendation":"Push"|"Maintain"|"Rest", "recommendation_reason":"เหตุผล 1 ประโยคภาษาไทย (ถ้ามี Load Trend แบบ overreaching ให้พูดถึงด้วย) ห้ามระบุตัวเลขคะแนนรวม" }';
@@ -5061,6 +5068,7 @@ function generateDailySummary() {
       }
       return line + '\n\n';
     })() +
+    (vitalsPromptText() ? vitalsPromptText() + '\n' : '') +
     'ENERGY AVAILABILITY RULE: ถ้ามีบรรทัด Energy Availability ด้านบน ใช้ตัวเลข EA นั้นตรง ๆ (ห้ามคำนวณใหม่). ถ้า EA < 30 (RED-S) ให้ถือเป็นเรื่องด่วนกว่าการคุม deficit: ใน nutrition/playbook แนะนำเพิ่มพลังงาน (เน้นคาร์บ) และห้ามเชียร์ให้กินน้อยลงหรือเพิ่มคาร์ดิโอ; ถ้า EA 30–45 ให้ดูเป้าหมาย: ถ้าเป้าหมายคือลดไขมัน (fat_loss/recomp) EA ระดับนี้คือที่ตั้งใจอยู่แล้ว — ยืนยันว่าปลอดภัยและให้คงโปรตีน+เวท ห้ามเชียร์ให้ดันถึง 45 (จะไม่เหลือ deficit); ถ้าเป้าหมายคือ maintain/เพิ่มกล้าม ค่อยแนะนำดันเข้าใกล้ 45; ถ้า EA ≥45 ไม่ต้องพูดถึง. อ้างเลข EA ได้แต่ไม่ต้องอธิบายสูตร.\n' +
     'Respond ONLY with a valid JSON object — no markdown, no backticks, no preamble.\n' +
     'JSON format:\n' +
@@ -7337,9 +7345,39 @@ function getRecentDistinctMeals(limit) {
   }
   return out;
 }
-function _quickLogRowHTML(name, kcal, pro, crb, fat, onclickExpr, fib) {
+// Menus usually eaten around this time first, the rest in the order they came: nothing is dropped.
+// nowHour is an hour of the app's day (dayHour), so 01:00 is 25 and stays next to 23:00.
+var QUICKLOG_NEAR_H = 2.5, QUICKLOG_DAYS = 30, QUICKLOG_OFTEN = 2, QUICKLOG_BADGES = 3;
+function quickLogName(name) { return String(name || '').normalize('NFC').toLowerCase().replace(/\s+/g, ''); }
+function mealClockHour(m) {
+  // Logged for another day: the time is when it was typed, not when it was eaten.
+  if (+m.id > 1e12 && localDateStr(new Date(+m.id)) !== m.date) return null;
+  var t = /(\d{1,2})[:.](\d{2})/.exec(m.time || '');
+  if (!t) return null;
+  return (+t[1] < 4 ? +t[1] + 24 : +t[1]) + t[2] / 60;
+}
+function rankQuickLogItems(items, mealHistory, nowHour) {
+  var slot = nowHour < 11 ? 'มื้อเช้า' : nowHour < 15 ? 'มื้อกลางวัน' : nowHour < 21 ? 'มื้อเย็น' : 'ของว่าง';
+  var stats = {};
+  (mealHistory || []).forEach(function(m) {
+    var key = m && quickLogName(m.foodName);
+    if (!key) return;
+    var s = stats[key] = stats[key] || { here: 0, total: 0, last: 0 }, h = mealClockHour(m);
+    s.total++;
+    s.last = Math.max(s.last, +m.id || 0);
+    if (m.label === slot || (h !== null && Math.abs(h - nowHour) <= QUICKLOG_NEAR_H)) s.here++;
+  });
+  return (items || []).map(function(item, i) {
+    var s = stats[quickLogName(item.foodName)] || { here: 0, total: 0, last: 0 };
+    return { item: item, i: i, here: s.here, total: s.total, last: s.last };
+  }).sort(function(a, b) {
+    if (!a.here && !b.here) return a.i - b.i;
+    return b.here - a.here || b.total - a.total || b.last - a.last || a.i - b.i;
+  });
+}
+function _quickLogRowHTML(name, kcal, pro, crb, fat, onclickExpr, fib, often) {
   return '<div class="meal-item" onclick="'+onclickExpr+'"><div class="meal-thumb-ph">🍽️</div>'+
-    '<div class="meal-info"><div class="meal-name">'+escapeHTML(name)+'</div>'+
+    '<div class="meal-info"><div class="meal-name">'+escapeHTML(name)+'</div>'+(often?'<span class="quicklog-often">กินบ่อยช่วงนี้</span>':'')+
     '<div class="meal-macros"><span class="meal-tag" style="color:var(--blue)">P '+(pro||0)+'g</span><span class="meal-tag" style="color:var(--green)">C '+(crb||0)+'g</span><span class="meal-tag" style="color:var(--purple)">F '+(fat||0)+'g</span>'+(fib?'<span class="meal-tag" style="color:#a3763b">Fi '+fib+'g</span>':'')+'</div></div>'+
     '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;"><div class="meal-cal">'+(kcal||0)+'<br><span style="font-size:11px;color:var(--text3)">kcal</span></div><div class="meal-chevron">›</div></div></div>';
 }
@@ -7349,14 +7387,31 @@ function openQuickLogSheet() {
   var emptyEl = document.getElementById('quicklog-empty');
   var favSection = document.getElementById('quicklog-fav-section');
   var recentSection = document.getElementById('quicklog-recent-section');
-  var favs = (S.favorites||[]).slice(0, 8);
-  var recents = getRecentDistinctMeals(8);
-  if (favEl) favEl.innerHTML = favs.map(function(f){
-    return _quickLogRowHTML(f.foodName, f.calories, f.protein, f.carbs, f.fat, 'quickLogUseFavorite('+f.id+')', f.fiber);
-  }).join('');
-  if (recentEl) recentEl.innerHTML = recents.map(function(m){
-    return _quickLogRowHTML(m.foodName, m.calories, m.protein, m.carbs, m.fat, 'quickLogReuseMeal('+m.id+')', m.fiber);
-  }).join('');
+  var today = localDateStr(), from = new Date(today + 'T12:00:00');
+  from.setDate(from.getDate() - QUICKLOG_DAYS);
+  var since = localDateStr(from), hour = dayHour() + new Date().getMinutes() / 60;
+  var history = S.meals.filter(function(m){ return m.date >= since && m.date <= today; });
+  // The best few for this time of day, over both lists; a menu in both is marked once.
+  var often = {}, pool = (S.favorites||[]).concat(getRecentDistinctMeals(Infinity));
+  rankQuickLogItems(pool, history, hour).forEach(function(r){
+    var key = quickLogName(r.item.foodName);
+    if (r.here >= QUICKLOG_OFTEN && Object.keys(often).length < QUICKLOG_BADGES) often[key] = true;
+  });
+  var marked = {};
+  // The eight always listed, plus any of the best few from further back.
+  var rows = function(items, fn) {
+    return rankQuickLogItems(items, history, hour)
+      .filter(function(r){ return r.i < 8 || often[quickLogName(r.item.foodName)]; })
+      .map(function(r){
+        var f = r.item, key = quickLogName(f.foodName), mark = often[key] && !marked[key];
+        if (mark) marked[key] = true;
+        return _quickLogRowHTML(f.foodName, f.calories, f.protein, f.carbs, f.fat, fn+'('+f.id+')', f.fiber, mark);
+      });
+  };
+  var favs = rows(S.favorites, 'quickLogUseFavorite');
+  var recents = rows(getRecentDistinctMeals(Infinity), 'quickLogReuseMeal');
+  if (favEl) favEl.innerHTML = favs.join('');
+  if (recentEl) recentEl.innerHTML = recents.join('');
   if (favSection) favSection.style.display = favs.length ? 'block' : 'none';
   if (recentSection) recentSection.style.display = recents.length ? 'block' : 'none';
   if (emptyEl) emptyEl.style.display = (favs.length===0 && recents.length===0) ? 'block' : 'none';
@@ -10383,7 +10438,7 @@ function showInsightsPane(pane) {
     document.getElementById('ins-pane-'+p).style.display = (p===pane) ? 'block' : 'none';
     document.getElementById('ins-tab-'+p).classList.toggle('active', p===pane);
   });
-  if (pane === 'week') { renderWeeklyReview(); renderFitnessCharts(); }
+  if (pane === 'week') { renderVitalsCard(); renderWeeklyReview(); renderFitnessCharts(); }
   if (pane === 'target') { loadFitnessTarget(); renderTargetDashboard(); }
   if (pane === 'weight') renderTargetTrendChart();
   if (pane === 'behavior') { renderCorrelations(); renderBehaviorInsights(); }
@@ -16434,6 +16489,132 @@ function applyHealthNights(days) {
   });
   return count;
 }
+// ── SpO2, VO2 max, skin temperature ──
+// Trends and AI context only: never part of the Sleep Score or the calorie goal. Kept in gd_vitals,
+// a copy of what healthDays holds, so nothing here is uploaded. null = not measured, 0 is a value.
+var VITALS_KEEP_DAYS = 180, VITALS_TREND_DAYS = 14, VITALS_MIN_DAYS = 5;
+var SPO2_LOW = 90, SPO2_DROP = 3;                 // the watch is about 2 points off, so less means nothing
+var SKIN_HIGH = 1, SKIN_HIGH_WITH_RHR = 0.6, RHR_HIGH = 5;
+function cleanVitals(day) {
+  function num(v, lo, hi) { return typeof v === 'number' && v >= lo && v <= hi ? v : null; }
+  var o = (day && day.spo2) || {}, out = {};
+  var avg = num(o.avg, 70, 100), vo2 = num(((day && day.vo2Max) || {}).value, 15, 95), skin = num(((day && day.skinTemp) || {}).delta, -5, 5);
+  if (avg !== null) out.spo2 = { avg: avg, min: num(o.min, 70, avg), asleep: o.asleep === true };
+  if (vo2 !== null) out.vo2 = vo2;
+  if (skin !== null) out.skin = skin;
+  return Object.keys(out).length ? out : null;
+}
+function saveVitals(days) {
+  var all = safeJSON('gd_vitals', {}), before = JSON.stringify(all);
+  (days || []).forEach(function(day){
+    var v = cleanVitals(day);
+    if (v) all[day.date] = v; else delete all[day.date];
+  });
+  var d = new Date(); d.setDate(d.getDate() - VITALS_KEEP_DAYS);
+  var since = localDateStr(d);
+  Object.keys(all).forEach(function(k){ if (k < since) delete all[k]; });
+  if (JSON.stringify(all) === before) return false;
+  localStorage.setItem('gd_vitals', JSON.stringify(all));
+  return true;
+}
+// The latest value of each and the average of the 14 days before it. SpO2 asleep runs lower than
+// awake, so it is averaged with its own kind only.
+function vitalsTrend(all, today) {
+  var dates = Object.keys(all || {}).filter(function(d){ return d <= today; }).sort();
+  function back(date, n) { var d = new Date(date + 'T12:00:00'); d.setDate(d.getDate() - n); return localDateStr(d); }
+  function trend(get) {
+    var rows = dates.map(function(d){ return { date: d, value: get(all[d]) }; }).filter(function(r){ return r.value != null; });
+    if (!rows.length) return null;
+    var last = rows[rows.length - 1], from = back(last.date, VITALS_TREND_DAYS);
+    var prev = rows.slice(0, -1).filter(function(r){ return r.date >= from; });
+    return { date: last.date, value: last.value, rows: rows, n: prev.length,
+      avg: prev.length ? prev.reduce(function(a, r){ return a + r.value; }, 0) / prev.length : null };
+  }
+  var lastO2 = dates.filter(function(d){ return all[d].spo2; }).pop();
+  var asleep = !!lastO2 && all[lastO2].spo2.asleep;
+  var o2 = trend(function(v){ return v.spo2 && v.spo2.asleep === asleep ? v.spo2.avg : null; });
+  if (o2) { o2.min = all[o2.date].spo2.min; o2.asleep = asleep; }
+  return { spo2: o2, vo2: trend(function(v){ return v.vo2; }), skin: trend(function(v){ return v.skin; }) };
+}
+// What stands out on the latest measured day, if that is today or yesterday. rhrUp(date) is how far the
+// resting heart rate was above its baseline that day, or null.
+function vitalsSignals(all, today, rhrUp) {
+  var y = new Date(today + 'T12:00:00'); y.setDate(y.getDate() - 1);
+  var t = vitalsTrend(all, today), since = localDateStr(y);
+  var date = [t.spo2, t.skin].filter(Boolean).map(function(x){ return x.date; }).sort().pop();
+  if (!date || date < since) return null;
+  var o2 = t.spo2 && t.spo2.date === date ? t.spo2 : null, skin = t.skin && t.skin.date === date ? t.skin.value : null;
+  var up = rhrUp(date), high = up != null && up >= RHR_HIGH, found = [];
+  if (o2) {
+    var drop = o2.n >= VITALS_MIN_DAYS ? o2.avg - o2.value : 0;
+    if (o2.value < SPO2_LOW || drop >= SPO2_DROP)
+      found.push('SpO2 เฉลี่ย ' + o2.value + '%' + (drop >= SPO2_DROP ? ' ต่ำกว่าปกติของคุณ ' + drop.toFixed(1) + ' จุด' : ' ต่ำกว่า ' + SPO2_LOW + '%'));
+  }
+  if (skin !== null && skin >= (high ? SKIN_HIGH_WITH_RHR : SKIN_HIGH)) found.push('อุณหภูมิผิวสูงกว่าปกติ ' + skin.toFixed(1) + '°C');
+  if (!found.length) return null;
+  if (high) found.push('RHR สูงกว่าปกติ ' + Math.round(up) + ' bpm');
+  return { date: date, found: found, strong: found.length > 1 };
+}
+function rhrAboveBaseline(date) {
+  var row = safeJSON('gd_sleep_log', []).find(function(s){ return s.date === date; });
+  var base = row && row.rhr > 0 ? computeAutoRHRBaseline(date, rhrKind(row)) : null;
+  return base ? row.rhr - base.value : null;
+}
+function signedDeg(v) { return (v > 0 ? '+' : '') + v.toFixed(1) + '°C'; }
+// Change from the first to the last VO2 max kept, once they are two weeks apart.
+function vo2Change(t) {
+  if (!t || t.rows.length < 2) return null;
+  var first = t.rows[0], days = Math.round((new Date(t.date + 'T12:00:00') - new Date(first.date + 'T12:00:00')) / 864e5);
+  if (days < VITALS_TREND_DAYS) return null;
+  var diff = Math.round((t.value - first.value) * 10) / 10;
+  return { diff: diff, days: days, word: diff >= 1 ? 'ดีขึ้น' : diff <= -1 ? 'ลดลง' : 'ทรงตัว' };
+}
+function vitalsPromptText() {
+  var today = localDateStr(), all = safeJSON('gd_vitals', {}), t = vitalsTrend(all, today), lines = [];
+  function avg(x, f) { return x.avg != null ? ' | เฉลี่ย ' + VITALS_TREND_DAYS + ' วันก่อนหน้า ' + f(x.avg) + ' (' + x.n + ' ค่า)' : ''; }
+  var pct = function(v){ return v.toFixed(1) + '%'; }, one = function(v){ return v.toFixed(1); };
+  if (t.spo2) lines.push('SpO2 ' + (t.spo2.asleep ? 'ช่วงหลับ' : 'ระหว่างวัน') + ' (' + t.spo2.date + '): เฉลี่ย ' + pct(t.spo2.value) + (t.spo2.min != null ? ' ต่ำสุด ' + pct(t.spo2.min) : '') + avg(t.spo2, pct));
+  if (t.skin) lines.push('อุณหภูมิผิวช่วงหลับ เทียบ baseline (' + t.skin.date + '): ' + signedDeg(t.skin.value) + avg(t.skin, signedDeg));
+  if (t.vo2) {
+    var c = vo2Change(t.vo2);
+    lines.push('VO2 max (' + t.vo2.date + '): ' + one(t.vo2.value) + ' ml/kg/min' + avg(t.vo2, one) + (c ? ' | ' + c.word + ' ' + (c.diff > 0 ? '+' : '') + c.diff.toFixed(1) + ' ใน ' + c.days + ' วัน' : ''));
+  }
+  if (!lines.length) return '';
+  var s = vitalsSignals(all, today, rhrAboveBaseline);
+  if (s) lines.push('แอปพบสัญญาณ (' + s.date + '): ' + s.found.join(' + '));
+  return 'ข้อมูลเสริมจากนาฬิกา (ใช้ประเมินการฟื้นตัว/ความฟิตเท่านั้น ห้ามนำไปคำนวณ Sleep Score หรือเป้าแคลอรี่ และห้ามวินิจฉัยโรค):\n' +
+    lines.map(function(x){ return '- ' + x; }).join('\n') + '\n';
+}
+// Shown only once something has arrived.
+function renderVitalsCard() {
+  var card = document.getElementById('vitals-card');
+  if (!card) return;
+  var today = localDateStr(), all = safeJSON('gd_vitals', {}), t = vitalsTrend(all, today), s = vitalsSignals(all, today, rhrAboveBaseline);
+  card.style.display = t.vo2 || t.spo2 || t.skin ? 'block' : 'none';
+  function row(label, x, value, note) {
+    return x ? '<div class="vt-row"><div><div>' + label + '</div><span>' + _dashDateShort(x.date) + (note ? ' · ' + note : '') + '</span></div><b>' + value + '</b></div>' : '';
+  }
+  function avg(x, f) { return x && x.avg != null ? 'เฉลี่ย 14 วันก่อน ' + f(x.avg) : ''; }
+  var c = vo2Change(t.vo2), pct = function(v){ return v.toFixed(1) + '%'; };
+  card.innerHTML = '<div class="card-title" style="margin-bottom:8px;">ความฟิตและสัญญาณร่างกาย</div>' +
+    row('VO2 max', t.vo2, t.vo2 && t.vo2.value.toFixed(1), c ? c.word + ' ' + (c.diff > 0 ? '+' : '') + c.diff.toFixed(1) + ' ใน ' + c.days + ' วัน' : avg(t.vo2, function(v){ return v.toFixed(1); })) +
+    (t.vo2 ? vo2Spark(t.vo2.rows) : '') +
+    row(t.spo2 && t.spo2.asleep ? 'SpO2 ช่วงหลับ' : 'SpO2 ระหว่างวัน', t.spo2, t.spo2 && pct(t.spo2.value), avg(t.spo2, pct)) +
+    row('อุณหภูมิผิว (Δ)', t.skin, t.skin && signedDeg(t.skin.value), avg(t.skin, signedDeg)) +
+    (s ? '<div id="vitals-signal" class="' + (s.strong ? 'strong' : '') + '"><b>' + (s.strong ? 'หลายสัญญาณพร้อมกัน' : 'ต่างจากปกติ') + '</b> (' + _dashDateShort(s.date) + '): ' + s.found.join(' · ') +
+      '<br>' + (s.strong ? 'ร่างกายอาจล้าหรือกำลังไม่สบาย วันนี้ลดความหนักลงก่อน' : 'ค่าเดียวอาจคลาดเคลื่อนได้ ดูต่ออีกคืน') + ' ถ้าเป็นหลายวันหรือมีอาการ ควรปรึกษาแพทย์</div>' : '') +
+    '<div style="font-size:11px;color:var(--text3);margin-top:8px;">ค่าประเมินจากนาฬิกา ไม่มีผลต่อ Sleep Score หรือเป้าแคลอรี่</div>';
+}
+function vo2Spark(rows) {
+  if (rows.length < 2) return '';
+  var at = rows.map(function(r){ return +new Date(r.date + 'T12:00:00'); }), v = rows.map(function(r){ return r.value; });
+  // At least 4 units high, or a change within the watch's error looks like a cliff.
+  var mid = (Math.max.apply(null, v) + Math.min.apply(null, v)) / 2, half = Math.max(2, (Math.max.apply(null, v) - Math.min.apply(null, v)) / 2);
+  var pts = v.map(function(y, i){ return (4 + (at[i] - at[0]) / (at[at.length - 1] - at[0]) * 292).toFixed(1) + ',' + (24 - (y - mid) / half * 18).toFixed(1); });
+  return '<svg id="vo2-spark" role="img" aria-label="แนวโน้ม VO2 max จาก ' + v[0] + ' เป็น ' + v[v.length - 1] + '" viewBox="0 0 300 48" preserveAspectRatio="none" style="display:block;width:100%;height:48px;margin:2px 0 6px;">' +
+    '<polyline points="' + pts.join(' ') + '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></polyline></svg>';
+}
+
 function importHealthDays() {
   var since = syncWindow('health', HEALTH_DAYS_BACK);
   return window.FB.loadHealthDays(since).then(function(days){
@@ -16444,6 +16625,7 @@ function importHealthDays() {
     var refill = _sleepFormIsBlank(), dateEl = document.getElementById('sleep-date');
     if (applyHealthNights(_watch.health) && refill && (!dateEl || !dateEl.value || dateEl.value === today)) loadSleepUI();
     applyHealthRhr(_watch.health);
+    if (saveVitals((days || []).filter(function(x){ return x && x.date <= today; }))) { renderSleepSummary(); renderVitalsCard(); }
     applyHealthWeights(_watch.health);
     markWindowRead('health');
   });
@@ -16637,7 +16819,7 @@ function renderSleepSummary() {
     card.innerHTML = '<div class="card-title" style="margin-bottom:6px;">คืนล่าสุด</div><div style="font-size:13px;color:var(--text2);">ยังไม่มีข้อมูลการนอน</div>' + add;
     return;
   }
-  var bed = tonightBedtime(n, today);
+  var bed = tonightBedtime(n, today), v = safeJSON('gd_vitals', {})[n.date] || {};
   function cell(label, value, note) {
     return '<div><span>' + label + '</span><b>' + value + '</b>' + (note ? '<span>' + note + '</span>' : '') + '</div>';
   }
@@ -16647,6 +16829,8 @@ function renderSleepSummary() {
       cell('นอนจริง', hoursMinutes(n.hours)) +
       cell('เข้านอนคืนนี้', bed ? bed.hhmm : '—', bed ? '' : isToday ? 'ใส่เวลาตื่นก่อน' : 'รอข้อมูลคืนที่ผ่านมา') +
       cell('RHR / HRV', (n.rhr || '—') + ' / ' + (n.hrv || '—'), 'bpm / ms') +
+      (v.spo2 ? cell('SpO2', v.spo2.avg.toFixed(1) + '%', (v.spo2.asleep ? 'ช่วงหลับ' : 'ระหว่างวัน') + (v.spo2.min != null ? ' · ต่ำสุด ' + Math.round(v.spo2.min) + '%' : '')) : '') +
+      (v.skin != null ? cell('อุณหภูมิผิว (Δ)', signedDeg(v.skin), 'เทียบปกติของคุณ') : '') +
     '</div>' + (isToday ? '' : add);
 }
 function openSleepForm() {
@@ -17349,6 +17533,7 @@ function buildChatContext(){
   } else {
     c += 'การนอน/Recovery: ยังไม่มีข้อมูลเช้านี้\n';
   }
+  c += vitalsPromptText();
   var chatSleepDebt = (typeof computeSleepDebt === 'function') ? computeSleepDebt(today) : null;
   if (chatSleepDebt && chatSleepDebt.hours > 0) {
     c += 'Sleep Debt สะสม (rolling ' + SLEEP_DEBT_WINDOW_DAYS + ' คืน): ' + chatSleepDebt.hours + ' ชม.\n';

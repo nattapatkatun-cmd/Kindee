@@ -69,14 +69,25 @@ Written by the phone app from Health Connect, one document per app day (04:00), 
 | `weight` | `{ kg, at, app }`: the first weighing of the day from the one scale app chosen on the phone. `at` is epoch ms |
 | `rhr` | `{ bpm, minutes }`: resting heart rate estimated from Samsung Health readings taken awake and still (`core/Health.kt`), and how many minutes it rests on. Finished days only |
 | `sleep` | `{ hours, timeInBed, deepSleep, remSleep, bedtime, wakeTime }`: the night that ended that morning, from Samsung Health, in sleep-log units (hours; minutes for stages, missing when none were recorded). Naps are left out |
+| `spo2` | `{ avg, min, asleep }`, %: of the night (`asleep: true`), or without one of the day until 22:00. Asleep runs lower, so the two are never compared |
+| `vo2Max` | `{ value }`, ml/kg/min: the last of the day |
+| `skinTemp` | `{ delta }`, °C from the watch's own baseline, averaged over the night. 0 is a real value |
 | `weightNo` | written by the web app: a weight the user refused or deleted, not offered again |
 
-Any of `weight`, `rhr` and `sleep` may be missing. The web app decides what to use:
+Every field but `date` may be missing, and a value that was not measured is left out, never sent as 0. The web app decides what to use:
 - a typed weight wins; an imported one (`src: 'hc'` in the weight log) follows the scale; an odd jump is asked about
 - `rhr` fills an empty field of an existing sleep row and is marked `rhrAuto`. It is measured awake, so it is
   only compared with other automatic values, never with typed ones (`rhrKind`)
 - `sleep` is used only for a night that neither Polar nor the user filled (Polar needs about 4 hours), marked
   `hcNight`. If Polar delivers the night later, it replaces all of it
+
+- `spo2`, `vo2Max` and `skinTemp` are trends and AI context (`gd_vitals`, a local copy). They never touch the
+  Sleep Score or the calorie goal
+
+They are read from Health Connect, written by Samsung Health, each with its own optional permission. Samsung
+documents oxygen and VO2 max there (VO2 max only from exercise recorded on the watch). It does not list skin
+temperature, so `skinTemp` may never arrive. Only its own Data SDK has that, an `.aar` downloaded by hand which
+CI could not build.
 
 ## `settings/notifyPlan` (web app → phone app)
 
@@ -103,8 +114,3 @@ old at the hourly sync, three settings and the day's meals and drinks (`loadEate
 Tapping a reminder or the widget opens the web app at `https://nattapatkatun-cmd.github.io/Kindee/#go=<page>`. The pages are
 `DEEP_LINKS` in `index.html`; which reminder opens which is `Rule.page` in `core/Reminders.kt`. Sample: `links.json`.
 The web app removes the hash once read. It is not in the query, which is Polar's (`?code=…&state=polar-…`).
-
-## Later
-
-SpO2, VO2 max, and skin temperature (Samsung Health Data SDK, not in Health Connect). Trends and AI
-context only. Shapes not decided.

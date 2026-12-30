@@ -1815,3 +1815,89 @@ test('a Polar session logged as the wrong activity can be corrected, and a sync 
   await noErrors(page, 'editing a workout');
   await page.close();
 });
+
+test('quick log lists the menus of this time of day first, and one tap still logs', async () => {
+  const seed = buildSeed(), meals = [];
+  const add = (back, foodName, time, label) => meals.push({ id: 7000 + meals.length, date: dateBack(back), time, label, foodName, calories: 400, protein: 30, carbs: 40, fat: 13 });
+  [12, 11, 10].forEach((d) => add(d, 'โจ๊กหมู', '08:00', 'มื้อเช้า'));
+  [6, 5].forEach((d) => add(d, 'ปลาเผา', '19:00', 'มื้อเย็น'));
+  for (let i = 0; i < 9; i++) add(1, 'เมนู ' + i, '13:00', 'มื้อกลางวัน');
+  const fav = (id, foodName) => ({ id, foodName, calories: 400, protein: 30, carbs: 40, fat: 13, items: [] });
+  const page = await openApp(browser, Object.assign(seed, { gd_meals: meals, gd_favorites: [fav(1, 'ไข่ต้ม'), fav(2, 'ปลาเผา')] }));
+  await page.setViewportSize({ width: 360, height: 780 });
+  const r = await page.evaluate(() => {
+    const names = (id) => [...document.querySelectorAll('#' + id + ' .meal-item')].map((e) =>
+      e.querySelector('.meal-name').textContent + (e.querySelector('.quicklog-often') ? '*' : ''));
+    const at = (h) => { window.dayHour = () => h; openQuickLogSheet(); return { fav: names('quicklog-fav-list'), recent: names('quicklog-recent-list') }; };
+    const out = { key: S.favorites.length, night: at(25), morning: at(8), evening: at(19) };
+    const box = document.getElementById('quicklog-sheet');
+    out.fits = box.scrollWidth <= box.clientWidth;
+    const n = S.meals.length;
+    document.querySelector('#quicklog-fav-list .meal-item').click();
+    out.asked = document.getElementById('favUseName').textContent;
+    confirmUseFavorite();
+    out.logged = [S.meals.length - n, S.meals[S.meals.length - 1].foodName];
+    return out;
+  });
+  assert.strictEqual(r.key, 2);
+  const last8 = [8, 7, 6, 5, 4, 3, 2, 1].map((i) => 'เมนู ' + i);
+  assert.deepStrictEqual(r.night, { fav: ['ไข่ต้ม', 'ปลาเผา'], recent: last8 }, 'nothing usual at this hour: as before');
+  assert.deepStrictEqual(r.morning, { fav: ['ไข่ต้ม', 'ปลาเผา'], recent: ['โจ๊กหมู*', ...last8] }, 'found further back than the last eight');
+  assert.deepStrictEqual(r.evening, { fav: ['ปลาเผา*', 'ไข่ต้ม'], recent: ['ปลาเผา', ...last8] }, 'marked once');
+  assert.ok(r.fits);
+  assert.deepStrictEqual(r.asked, 'ปลาเผา');
+  assert.deepStrictEqual(r.logged, [1, 'ปลาเผา']);
+  await noErrors(page, 'quick log by time of day');
+  await page.close();
+});
+
+test('SpO2, VO2 max and skin temperature show and reach the AI only once they arrive, and score nothing', async () => {
+  const page = await openApp(browser, buildSeed());
+  await page.setViewportSize({ width: 360, height: 780 });
+  const r = await page.evaluate(async ([src, sample]) => {
+    eval(src);
+    const back = (n) => { const d = new Date(localDateStr() + 'T12:00:00'); d.setDate(d.getDate() - n); return localDateStr(d); };
+    const $ = (id) => document.getElementById(id), prompts = [];
+    window.geminiCall = (key, body) => { prompts.push(JSON.stringify(body)); return new Promise(() => {}); };
+    localStorage.setItem('gd_vitals', '{}');
+    S.sleepData = JSON.parse(localStorage.getItem('gd_sleep_log')).find((s) => s.date === back(0));
+    const look = () => {
+      showPage('fitness'); showFitnessTab('sleep');
+      const sleep = $('sleep-summary-card').textContent;
+      showFitnessTab('insights');
+      return { sleep: /SpO2|อุณหภูมิ/.test(sleep), card: $('vitals-card').style.display, chat: /SpO2/.test(buildChatContext()) };
+    };
+    const numbers = () => JSON.stringify([calculateSleepScoreFromData(S.sleepData), getEffectiveGoalToday()]);
+    const out = { before: look() }, was = numbers();
+    window.FB = makeWatchFB([], []); window.FB_OK = true;
+    const day = (n, x) => ({ date: back(n), ...x });
+    __db.health = Object.fromEntries([
+      day(20, { vo2Max: { value: 42.8 } }), ...[6, 5, 4, 3, 2].map((n) => day(n, { spo2: { avg: 96, min: 93, asleep: true } })),
+      day(0, { spo2: sample.spo2, vo2Max: sample.vo2Max, skinTemp: { delta: 1.2 } }),
+    ].map((d) => [d.date, d]));
+    await syncFromWatch();
+    out.after = look();
+    out.same = numbers() === was;
+    out.uploaded = __fbWrites.some((w) => /vitals/i.test(JSON.stringify(w)));
+    const card = $('vitals-card');
+    out.text = card.textContent; out.spark = !!$('vo2-spark'); out.strong = $('vitals-signal').className;
+    out.fits = card.scrollWidth <= card.clientWidth && document.documentElement.scrollWidth <= 360;
+    out.chatText = vitalsPromptText();
+    out.back0 = back(0);
+    window.aiAvailable = () => true;
+    generateDailySummary(); generateMorningRecovery();
+    out.prompts = prompts.map((p) => p.split('SpO2 ช่วงหลับ').length - 1);
+    return out;
+  }, [watchFBSource, require('./fixtures/watch/health.json')]);
+  assert.deepStrictEqual(r.before, { sleep: false, card: 'none', chat: false });
+  assert.deepStrictEqual(r.after, { sleep: true, card: 'block', chat: true });
+  assert.ok(r.same, 'the score and the goal do not move');
+  assert.ok(!r.uploaded && r.fits && r.spark);
+  assert.strictEqual(r.strong, '', 'one signal, said softly');
+  assert.match(r.text, /VO2 max.*ดีขึ้น \+1\.4 ใน 20 วัน.*44\.2.*SpO2 ช่วงหลับ.*95\.4%.*\+1\.2°C.*อุณหภูมิผิวสูงกว่าปกติ 1\.2°C/s);
+  assert.ok(r.chatText.includes('SpO2 ช่วงหลับ (' + r.back0 + '): เฉลี่ย 95.4% ต่ำสุด 91.0% | เฉลี่ย 14 วันก่อนหน้า 96.0% (5 ค่า)'));
+  assert.deepStrictEqual(r.prompts, [1, 1], 'the daily coach and the morning recovery, once each');
+  assert.match(r.chatText, /ห้ามนำไปคำนวณ Sleep Score หรือเป้าแคลอรี่/);
+  await noErrors(page, 'vitals');
+  await page.close();
+});

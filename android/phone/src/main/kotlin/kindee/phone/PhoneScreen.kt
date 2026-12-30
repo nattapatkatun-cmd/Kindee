@@ -71,6 +71,8 @@ data class ScreenState(
     val update: Release? = null,
     val updating: Boolean = false,
     val updateError: String? = null,
+    /** Read when allowed, never needed: SpO2, VO2 max, skin temperature. */
+    val extras: Set<String> = emptySet(),
 )
 
 // Calm Journal, the web app's colours (index.html, data-theme). The ones it has no name for are set
@@ -143,8 +145,8 @@ fun PhoneScreen(
                 if (s.signedIn) ReminderList(s, onNotify, onRule, onTime, onTest)
                 Muted("กลับมาหน้านี้ได้โดยกดค้างที่ไอคอนกินดี แล้วเลือก ตั้งค่าซิงค์")
                 Muted(
-                    "อ่านจาก Health Connect เท่านั้น ไม่เขียนกลับ: น้ำหนัก (ไม่อ่านไขมันหรือมวลกล้ามเนื้อ) และหัวใจ การนอน การออกกำลังกาย " +
-                        "ชีพจรขณะพักคำนวณในเครื่องนี้ ส่งเฉพาะน้ำหนัก การนอน และผลชีพจรของแต่ละวันเข้าบัญชีกินดีของคุณ",
+                    "อ่านจาก Health Connect เท่านั้น ไม่เขียนกลับ: น้ำหนัก (ไม่อ่านไขมันหรือมวลกล้ามเนื้อ) และหัวใจ การนอน การออกกำลังกาย กับ SpO2 VO2 max อุณหภูมิผิวถ้าอนุญาต " +
+                        "ชีพจรขณะพักคำนวณในเครื่องนี้ ส่งเฉพาะน้ำหนัก การนอน ผลชีพจร และค่าเสริมของแต่ละวันเข้าบัญชีกินดีของคุณ",
                 )
                 if (s.version.isNotEmpty()) Muted("เวอร์ชัน ${s.version}")
                 if (s.signedIn) TextButton(onSignOut, Modifier.align(Alignment.CenterHorizontally)) { Text("ออกจากระบบ") }
@@ -196,14 +198,28 @@ private fun Ready(s: ScreenState, onAllow: () -> Unit, onScale: (String) -> Unit
                     }
                 }
             }
+            if (heart && !s.granted.containsAll(s.extras)) {
+                Muted("อ่านเพิ่มได้ ไม่บังคับ: ${extraNames(s.extras - s.granted)}")
+                OutlinedButton(onAllow, Modifier.fillMaxWidth()) { Text("อนุญาตค่าเสริม") }
+            }
             Fold("ค่าเหล่านี้มาจากไหน") {
                 if (weight) Muted("น้ำหนัก: ใช้ค่าแรกของวัน" + (r.scale?.let { " จาก ${scaleName(it)}" } ?: "") + " และไม่ทับค่าที่กรอกเอง")
                 if (heart) Muted("การนอน: จากนาฬิกา กินดีใช้เฉพาะคืนที่ Polar ไม่มีข้อมูลและไม่ได้กรอกเอง")
                 if (heart) Muted("ชีพจรขณะพัก: คำนวณจากช่วงที่ตื่นและอยู่นิ่ง ต้องมีข้อมูลการนอนของคืนนั้น และหัวใจตอนตื่นอย่างน้อย 2 ชั่วโมง วันที่ข้อมูลไม่พอจะเว้นว่าง ค่าของวันนี้จะมาพรุ่งนี้ อาจไม่ตรงกับใน Samsung Health เพราะ Samsung ไม่ส่งค่าของตัวเองให้แอปอื่น")
+                fun last(value: String?, date: String?) = value?.let { "ล่าสุด $it (${shortDate(date)})" } ?: "Samsung Health ยังไม่ส่งค่ามา"
+                if (OXYGEN in s.granted) Muted("SpO2: ออกซิเจนในเลือดช่วงหลับ ถ้าไม่มีใช้ค่าระหว่างวัน " + last(r.oxygen?.let { "$it%" }, r.oxygenDate))
+                if (VO2_MAX in s.granted) Muted("VO2 max: นาฬิกาประเมินตอนออกกำลังกายที่บันทึกบนนาฬิกา " + last(r.vo2Max?.toString(), r.vo2MaxDate))
+                if (SKIN in s.granted) Muted("อุณหภูมิผิว: ต่างจากปกติของคุณกี่องศาช่วงหลับ " + last(r.skin?.let { "%+.1f°C".format(Locale.US, it) }, r.skinDate))
             }
         }
     }
 }
+
+private fun extraNames(p: Set<String>) =
+    listOf(OXYGEN to "SpO2", VO2_MAX to "VO2 max", SKIN to "อุณหภูมิผิว").filter { it.first in p }.joinToString(" ") { it.second }
+
+/** 2026-12-27 → 27/12 */
+private fun shortDate(date: String?) = date?.split("-")?.takeIf { it.size == 3 }?.let { (_, m, d) -> "${d.toInt()}/${m.toInt()}" }
 
 @Composable
 private fun Cell(title: String, value: String?, unit: String, date: String?, allowed: Boolean, modifier: Modifier) = Column(modifier) {
@@ -215,8 +231,7 @@ private fun Cell(title: String, value: String?, unit: String, date: String?, all
         },
         style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary,
     )
-    // 2026-12-27 → 27/12
-    if (!allowed) Muted("ยังไม่อนุญาต") else date?.split("-")?.takeIf { it.size == 3 }?.let { (_, m, d) -> Muted("${d.toInt()}/${m.toInt()}") }
+    if (!allowed) Muted("ยังไม่อนุญาต") else shortDate(date)?.let { Muted(it) }
 }
 
 @Composable

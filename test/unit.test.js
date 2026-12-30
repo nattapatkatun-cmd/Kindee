@@ -2056,3 +2056,70 @@ test('before/after takes the reading of the day or the nearest within a week, pr
   assert.strictEqual(photoDayStats('2026-01-13', weights, comps).weight.value, 77, 'a week later');
   assert.strictEqual(photoDayStats('2026-02-10', weights, comps).weight, null, 'nothing near is shown as nothing');
 });
+
+test('quick log puts the menus of this time of day first', () => {
+  const { rankQuickLogItems } = load(['rankQuickLogItems', 'mealClockHour', 'quickLogName', 'localDateStr'], { consts: ['QUICKLOG_NEAR_H'] });
+  let id = 0;
+  const meal = (foodName, time, label, extra) => ({ id: ++id, date: '2026-12-20', foodName, time, label, ...extra });
+  const items = ['ปลาเผา', 'โจ๊กหมู', 'นม', 'ของใหม่'].map((foodName) => ({ foodName }));
+  const order = (history, hour) => rankQuickLogItems(items, history, hour).map((r) => r.item.foodName);
+  const history = [
+    meal('โจ๊ก หมู ', '08:10', 'มื้อเช้า'), meal('โจ๊กหมู', '07:30', 'มื้อเช้า'), meal('ปลาเผา', '08:00', 'มื้อเช้า'),
+    meal('ปลาเผา', '19:00', 'มื้อเย็น'), meal('ปลาเผา', '18:30', 'มื้อเย็น'), meal('นม', '01:30', 'ไม่ระบุมื้อ'), meal('นม', '23:30', 'ไม่ระบุมื้อ'),
+  ];
+  assert.deepStrictEqual(order(history, 8), ['โจ๊กหมู', 'ปลาเผา', 'นม', 'ของใหม่'], 'morning');
+  assert.deepStrictEqual(order(history, 19), ['ปลาเผา', 'โจ๊กหมู', 'นม', 'ของใหม่'], 'evening');
+  assert.deepStrictEqual(rankQuickLogItems(items, history, 25).map((r) => r.here), [2, 0, 0, 0], '01:00 belongs with 23:30, not with breakfast');
+  assert.deepStrictEqual(rankQuickLogItems(items, [meal('โจ๊กหมู', '03:30', '')], 4.5).map((r) => r.here), [0, 0, 0, 0], 'the day turns at 04:00');
+  assert.deepStrictEqual(order([], 8), items.map((i) => i.foodName), 'no history: the order it had');
+  assert.deepStrictEqual(json(rankQuickLogItems([], history, 8)), []);
+
+  // As often now: the one eaten more in all, then the later one.
+  assert.deepStrictEqual(order([meal('โจ๊กหมู', '08:00', ''), meal('นม', '08:00', ''), meal('นม', '15:30', '')], 8).slice(0, 2), ['นม', 'โจ๊กหมู']);
+  assert.deepStrictEqual(order([meal('โจ๊กหมู', '08:00', ''), meal('นม', '08:00', '')], 8).slice(0, 2), ['นม', 'โจ๊กหมู']);
+
+  // Yesterday's dinner typed in this morning says nothing about mornings.
+  const late = meal('ปลาเผา', '08:00', 'มื้อเย็น', { id: +new Date('2026-12-21T08:00:00') });
+  assert.strictEqual(rankQuickLogItems(items, [late], 8)[0].here, 0);
+  assert.strictEqual(rankQuickLogItems(items, [late], 19)[0].here, 1);
+});
+
+const VITALS = { consts: ['VITALS_KEEP_DAYS', 'SPO2_LOW', 'SKIN_HIGH'] };
+test('SpO2, VO2 max and skin temperature: impossible values are dropped, 0 is kept', () => {
+  const { cleanVitals } = load(['cleanVitals'], VITALS);
+  assert.deepStrictEqual(json(cleanVitals(require('./fixtures/watch/health.json'))),
+    { spo2: { avg: 95.4, min: 91, asleep: true }, vo2: 44.2, skin: 0.3 });
+  assert.strictEqual(cleanVitals({ spo2: { avg: 0, min: 0 }, vo2Max: { value: 0 }, skinTemp: {} }), null);
+  assert.strictEqual(cleanVitals({ date: '2026-12-27', weight: {} }), null);
+  assert.deepStrictEqual(json(cleanVitals({ skinTemp: { delta: 0 } })), { skin: 0 });
+  assert.strictEqual(cleanVitals({ spo2: { avg: 69 }, vo2Max: { value: 96 }, skinTemp: { delta: 33 } }), null);
+});
+
+test('vitals trends compare like with like, and signals need more than the watch\'s error', () => {
+  const { vitalsTrend, vitalsSignals, vo2Change } = load(['vitalsTrend', 'vitalsSignals', 'vo2Change', 'localDateStr'], VITALS);
+  const d = (n) => '2026-12-' + String(n).padStart(2, '0'), o2 = (avg, asleep = true) => ({ spo2: { avg, min: avg - 2, asleep } });
+  const all = { [d(1)]: o2(80), [d(19)]: o2(99, false) };
+  for (let n = 14; n < 19; n++) all[d(n)] = o2(96);
+  const day = (x) => ({ ...all, [d(20)]: x }), none = () => null, up = () => 6;
+  const t = vitalsTrend(day(o2(95)), d(20));
+  assert.deepStrictEqual([t.spo2.value, t.spo2.min, t.spo2.avg, t.spo2.n, t.vo2, t.skin], [95, 93, 96, 5, null, null], 'awake and older days are left out');
+  assert.strictEqual(vitalsTrend({}, d(20)).spo2, null);
+
+  const signal = (x, rhr, today = d(20)) => { const s = vitalsSignals(day(x), today, rhr); return s && [s.found.length, s.strong]; };
+  assert.strictEqual(signal(o2(94), none), null, 'two points are within the error');
+  assert.deepStrictEqual(signal(o2(93), none), [1, false]);
+  assert.deepStrictEqual(signal(o2(93), up), [2, true]);
+  assert.strictEqual(signal(o2(96), up), null, 'a raised RHR alone has its own card');
+  assert.strictEqual(signal({ skin: 0.7 }, none), null);
+  assert.deepStrictEqual(signal({ skin: 0.7 }, up), [2, true]);
+  assert.deepStrictEqual(signal({ skin: 1 }, none), [1, false]);
+  assert.deepStrictEqual(signal({ ...o2(89), skin: 1.2 }, none), [2, true]);
+  assert.deepStrictEqual(signal(o2(93), none, d(21)), [1, false], 'yesterday still counts: its RHR arrives today');
+  assert.strictEqual(signal(o2(93), none, d(22)), null, 'too old');
+  assert.deepStrictEqual(json(vitalsSignals({ [d(20)]: o2(89) }, d(20), none).found), ['SpO2 เฉลี่ย 89% ต่ำกว่า 90%'], 'no history needed');
+
+  const vo2 = (a, b, from) => vo2Change(vitalsTrend({ [d(from)]: { vo2: a }, [d(20)]: { vo2: b } }, d(20)).vo2);
+  assert.deepStrictEqual(json(vo2(42, 43.2, 1)), { diff: 1.2, days: 19, word: 'ดีขึ้น' });
+  assert.strictEqual(vo2(43, 42.5, 1).word, 'ทรงตัว');
+  assert.strictEqual(vo2(42, 45, 10), null, 'ten days say little');
+});
