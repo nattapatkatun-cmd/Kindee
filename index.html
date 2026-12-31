@@ -88,8 +88,7 @@ body{font-family:'Sarabun',sans-serif;background:var(--bg);color:var(--text);min
 }
 /* ── Small screen / foldable outer (≤420px) ── */
 @media (max-width:420px){
-  /* Nav: shrink tabs to fit 8 items on ~400px */
-  .nav-btn{min-width:44px;padding:6px 4px;font-size:10px;gap:2px;}
+  .nav-btn{padding:6px 4px;font-size:10px;gap:2px;}
   .nav-icon{font-size:17px;}
 
   /* Hybrid card: chips อยู่ใต้วงแล้ว ไม่ต้อง scale วง */
@@ -213,12 +212,12 @@ body{font-family:'Sarabun',sans-serif;background:var(--bg);color:var(--text);min
 /* ── Nav (bottom fixed) ── */
 .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;display:flex;background:var(--nav-bg);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-top:1px solid var(--border);overflow-x:auto;scrollbar-width:none;padding:6px 8px env(safe-area-inset-bottom,6px);gap:2px;z-index:200;}
 .nav::-webkit-scrollbar{display:none;}
-.nav-btn{flex:0 0 auto;min-width:60px;padding:7px 8px 5px;background:transparent;border:none;border-bottom:2px solid transparent;color:var(--text3);font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:0;transition:color 0.18s,border-color 0.18s;letter-spacing:0.2px;}
+.nav-btn{flex:1 1 0;min-width:0;padding:7px 4px 5px;background:transparent;border:none;border-bottom:2px solid transparent;color:var(--text3);font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:0;transition:color 0.18s,border-color 0.18s;letter-spacing:0.2px;}
 .nav-btn.active{background:transparent;border-bottom-color:var(--accent);color:var(--text);font-weight:700;}
 .nav-icon{font-size:17px;}
 @media (min-width:600px){
   .nav{max-width:860px;justify-content:space-evenly;overflow-x:hidden;padding:6px 8px env(safe-area-inset-bottom,6px);}
-  .nav-btn{flex:1;min-width:0;max-width:none;font-size:12px;padding:8px 6px;}
+  .nav-btn{font-size:12px;padding:8px 6px;}
   .nav-icon{font-size:18px;}
 }
 
@@ -3080,12 +3079,15 @@ function initTheme(){
   document.body.setAttribute('data-theme', t);
   applyThemeUI(t);
 }
+// Colour of the lines behind a chart. Given to Chart.js as a function, so it is read again on every update.
+function chartGrid(){ return getComputedStyle(document.body).getPropertyValue('--border').trim(); }
 function toggleTheme(){
   var cur=document.body.getAttribute('data-theme')||'dark';
   var next=(cur==='dark')?'light':'dark';
   document.body.setAttribute('data-theme', next);
   try{ localStorage.setItem('gd_theme', next); }catch(e){}
   applyThemeUI(next);
+  if(typeof Chart!=='undefined') Object.values(Chart.instances||{}).forEach(function(c){ c.update('none'); });
 }
 initTheme();
 
@@ -9595,8 +9597,8 @@ function renderStrengthChart() {
     options:{responsive:true,maintainAspectRatio:false,
       plugins:{legend:{display:false},tooltip:{callbacks:{label:function(c){return ' '+c.parsed.y+(repsMode?' reps':'kg');}}}},
       scales:{
-        x:{ticks:{color:'#888',font:{size:10}},grid:{color:'rgba(255,255,255,0.05)'}},
-        y:{ticks:{color:'#888',font:{size:10},callback:function(v){return v+(repsMode?'':'kg');}},grid:{color:'rgba(255,255,255,0.05)'}}
+        x:{ticks:{color:'#888',font:{size:10}},grid:{ color:chartGrid }},
+        y:{ticks:{color:'#888',font:{size:10},callback:function(v){return v+(repsMode?'':'kg');}},grid:{ color:chartGrid }}
       }}
   });
 }
@@ -10491,8 +10493,8 @@ function renderFitnessCharts() {
   // Shared scale options
   var scaleBase = {
     ticks: { color:'#64748b', font:{size:10} },
-    grid:  { color:'#2d3748' },
-    border:{ color:'#2d3748' }
+    grid:  { color:chartGrid },
+    border:{ color:chartGrid }
   };
 
   // ── Chart 1: Stacked bar (kcal) + line (นาที) dual-axis ──
@@ -10572,7 +10574,7 @@ function renderFitnessCharts() {
               stepSize: yMaxBurn > 200 ? Math.ceil(yMaxBurn/4/50)*50 : 50,
               callback: function(v) { return v + ' cal'; }
             }),
-            grid: { color:'#2d3748' }
+            grid: { color:chartGrid }
           }),
           yMin: Object.assign({}, scaleBase, {
             position: 'right',
@@ -11181,8 +11183,8 @@ function renderTargetTrendChart() {
     options:{ responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{display:false}, tooltip:{callbacks:{label:function(c){ return ' '+c.parsed.y+(s.suffix||''); }}} },
       scales:{
-        x:{ticks:{color:'#888',font:{size:10}},grid:{color:'rgba(255,255,255,0.05)'}},
-        y:{ticks:{color:'#888',font:{size:10}},grid:{color:'rgba(255,255,255,0.05)'}}
+        x:{ticks:{color:'#888',font:{size:10}},grid:{ color:chartGrid }},
+        y:{ticks:{color:'#888',font:{size:10}},grid:{ color:chartGrid }}
       }}
   });
 }
@@ -12428,8 +12430,8 @@ function renderWeightChart() {
       responsive: true, maintainAspectRatio: false,
       plugins: { legend: { labels: { color:'#94a3b8', font:{size:11} } } },
       scales: {
-        x: { ticks:{ color:'#64748b', font:{size:10}, maxRotation:45 }, grid:{color:'rgba(255,255,255,0.04)'} },
-        y: { ticks:{ color:'#64748b', font:{size:10} }, grid:{color:'rgba(255,255,255,0.04)'}, grace:'5%',
+        x: { ticks:{ color:'#64748b', font:{size:10}, maxRotation:45 }, grid:{ color:chartGrid } },
+        y: { ticks:{ color:'#64748b', font:{size:10} }, grid:{ color:chartGrid }, grace:'5%',
              title:{display:true, text:'กก.', color:'#64748b', font:{size:10}} }
       }
     }
@@ -12556,13 +12558,13 @@ function renderWeightCalChart() {
         }
       },
       scales: {
-        x: { ticks:{ color:'#64748b', font:{size:10} }, grid:{ color:'rgba(255,255,255,0.04)' } },
+        x: { ticks:{ color:'#64748b', font:{size:10} }, grid:{ color:chartGrid } },
         yW: {
           type: 'linear', position: 'left',
           // auto-scale around the data — a fixed min clipped users under 60 kg
           grace: '5%',
           ticks:{ color:'#8b5cf6', font:{size:10} },
-          grid:{ color:'rgba(255,255,255,0.04)' },
+          grid:{ color:chartGrid },
           title:{ display:true, text:'กก.', color:'#8b5cf6', font:{size:10} }
         },
         yC: {
@@ -16902,8 +16904,8 @@ function renderSleepTrendChart() {
         } } }
       },
       scales: {
-        x: { ticks:{ color:'#64748b', font:{size:10} }, grid:{ color:'rgba(255,255,255,0.04)' } },
-        yHrs: { position:'left', beginAtZero:true, max:12, ticks:{ color:'#64748b', font:{size:10}, callback:function(v){ return v+'h'; } }, grid:{ color:'rgba(255,255,255,0.04)' } },
+        x: { ticks:{ color:'#64748b', font:{size:10} }, grid:{ color:chartGrid } },
+        yHrs: { position:'left', beginAtZero:true, max:12, ticks:{ color:'#64748b', font:{size:10}, callback:function(v){ return v+'h'; } }, grid:{ color:chartGrid } },
         yScore: { position:'right', beginAtZero:true, max:100, ticks:{ color:'#8b5cf6', font:{size:10} }, grid:{ drawOnChartArea:false } },
         yLoad: { display:false, beginAtZero:true, max:200 }
       }

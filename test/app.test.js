@@ -1901,3 +1901,40 @@ test('SpO2, VO2 max and skin temperature show and reach the AI only once they ar
   await noErrors(page, 'vitals');
   await page.close();
 });
+
+test('the bottom menu fills the screen at every width', async () => {
+  const page = await openApp(browser, buildSeed());
+  for (const width of [320, 360, 403, 430, 599, 700]) {
+    await page.setViewportSize({ width, height: 800 });
+    const r = await page.evaluate(() => {
+      const nav = document.querySelector('.nav'), box = nav.getBoundingClientRect();
+      const b = [...nav.querySelectorAll('.nav-btn')].map((e) => e.getBoundingClientRect());
+      return { left: b[0].left - box.left, right: box.right - b[b.length - 1].right, spread: Math.max(...b.map((x) => x.width)) - Math.min(...b.map((x) => x.width)),
+        fits: nav.scrollWidth <= nav.clientWidth && [...nav.querySelectorAll('.nav-btn')].every((e) => e.scrollWidth <= e.clientWidth) };
+    });
+    assert.ok(Math.abs(r.left - r.right) < 1 && r.left <= 10 && r.spread < 1 && r.fits, width + 'px: ' + JSON.stringify(r));
+  }
+  await page.close();
+});
+
+test('chart lines follow the theme, also when it is switched with a chart open', async () => {
+  const page = await openApp(browser, buildSeed());
+  const r = await page.evaluate(() => {
+    const drawn = [], was = document.body.dataset.theme, out = {};
+    window.Chart = class { constructor(c, o) { this.o = o; this.updated = 0; window.Chart.instances[drawn.push(this)] = this; } update() { this.updated++; } destroy() {} };
+    window.Chart.instances = {};
+    showPage('fitness'); showFitnessTab('sleep'); showFitnessTab('insights');
+    const lines = drawn.flatMap((x) => Object.values(x.o.options.scales)).map((x) => x.grid).filter((g) => g && g.drawOnChartArea !== false);
+    out.charts = drawn.length;
+    out.all = lines.every((g) => g.color === chartGrid);
+    out.before = chartGrid(); toggleTheme(); out.after = chartGrid();
+    out.redrawn = drawn.every((x) => x.updated === 1);
+    if (document.body.dataset.theme !== was) toggleTheme();
+    return out;
+  });
+  assert.ok(r.charts >= 3 && r.all && r.redrawn, JSON.stringify(r));
+  assert.notStrictEqual(r.before, r.after);
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /grid:\s*\{\s*color:\s*['"]/, 'a fixed colour suits one theme only');
+  await page.close();
+});
